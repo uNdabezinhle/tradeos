@@ -1,0 +1,28 @@
+"""Celery application for TRADΞOS workers and beat."""
+
+from __future__ import annotations
+
+import os
+
+from celery import Celery
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+
+app = Celery("tradeos")
+app.config_from_object("django.conf:settings", namespace="CELERY")
+app.autodiscover_tasks()
+
+app.conf.beat_schedule = {
+    "dispatch-bot-ticks": {
+        "task": "bots.tasks.dispatch_ticks",
+        "schedule": 60.0,
+    },
+    "reconcile-live-bots": {
+        "task": "bots.tasks.reconcile_all_live",
+        "schedule": 300.0,
+    },
+    "ledger-balance-check": {
+        "task": "bots.tasks.check_ledger_balance",
+        "schedule": 600.0,
+    },
+}

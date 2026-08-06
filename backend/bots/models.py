@@ -1,0 +1,166 @@
+"""Bot lifecycle, positions, immutable trades, equity snapshots."""
+
+from __future__ import annotations
+
+import uuid
+from decimal import Decimal
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import models
+
+
+class Bot(models.Model):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        RUNNING = "running", "Running"
+        PAUSED = "paused", "Paused"
+        STOPPED = "stopped", "Stopped"
+        ERROR = "error", "Error"
+        LIQUIDATING = "liquidating", "Liquidating"
+
+    class ExecutionMode(models.TextChoices):
+        SIMULATED = "simulated", "Simulated"
+        SHADOW = "shadow", "Shadow"
+        LIVE = "live", "Live"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="bots"
+    )
+    name = models.CharField(max_length=128)
+    venue = models.CharField(max_length=32, default="paper")
+    symbol = models.CharField(max_length=32, default="BTC/USDT")
+    interval = models.CharField(max_length=8, default="1h")
+    strategy_key = models.CharField(max_length=64)
+    strategy_params = models.JSONField(default=dict, blank=True)
+    allocation = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
+    max_position_pct = models.DecimalField(
+        max_digits=8, decimal_places=4, default=Decimal("25.00")
+    )
+    stop_loss_pct = models.DecimalField(
+        max_digits=8, decimal_places=4, null=True, blank=True
+    )
+    take_profit_pct = models.DecimalField(
+        max_digits=8, decimal_places=4, null=True, blank=True
+    )
+    max_daily_loss_pct = models.DecimalField(
+        max_digits=8, decimal_places=4, null=True, blank=True
+    )
+    max_drawdown_pct = models.DecimalField(
+        max_digits=8, decimal_places=4, default=Decimal("20.00")
+    )
+    execution_mode = models.CharField(
+        max_length=16, choices=ExecutionMode.choices, default=ExecutionMode.SHADOW
+    )
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.DRAFT
+    )
+    peak_equity = models.DecimalField(
+        max_digits=32, decimal_places=12, default=Decimal("0")
+    )
+    last_error = models.TextField(blank=True, default="")
+    last_tick_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "bots_bot"
+        indexes = [models.Index(fields=["owner", "status"])]
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.execution_mode}/{self.status})"
+
+    def clean(self):
+        if self.execution_mode == self.ExecutionMode.LIVE:
+            # Server gate enforced at serializer; model still defaults to shadow.
+            pass
+
+
+class Position(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bot = models.ForeignKey(Bot, on_delete=models.CASCADE, related_name="positions")
+    symbol = models.CharField(max_length=32)
+    quantity = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
+    average_entry = models.DecimalField(
+        max_digits=32, decimal_places=12, default=Decimal("0")
+    )
+    realised_pnl = models.DecimalField(
+        max_digits=32, decimal_places=12, default=Decimal("0")
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "bots_position"
+        unique_together = [("bot", "symbol")]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(quantity__gte=0),
+                name="bots_position_quantity_non_negative",
+            )
+        ]
+
+
+class Trade(models.Model):
+    """Immutable fill record. Never update or delete (INV-6)."""
+
+    class Side(models.TextChoices):
+        BUY = "buy", "Buy"
+        SELL = "sell", "Sell"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bot = models.ForeignKey(Bot, on_delete=models.CASCADE, related_name="trades")
+    symbol = models.CharField(max_length=32)
+    side = models.CharField(max_length=8, choices=Side.choices)
+    quantity = models.DecimalField(max_digits=32, decimal_places=12)
+    price = models.DecimalField(max_digits=32, decimal_places=12)
+    fee = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
+    fee_asset = models.CharField(max_length=16, default="USDT")
+    client_order_id = models.CharField(max_length=64, unique=True)
+    signal_reason = models.TextField()
+    execution_mode = models.CharField(max_length=16)
+    executed_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "bots_trade"
+        ordering = ["-executed_at"]
+        indexes = [models.Index(fields=["bot", "-executed_at"])]
+
+    def save(self, *args, **kwargs):
+        if self.pk and Trade.objects.filter(pk=self.pk).exists():
+            raise ValidationError("Trade rows are immutable")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError("Trade rows cannot be deleted")
+
+
+class EquitySnapshot(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bot = models.ForeignKey(Bot, on_delete=models.CASCADE, related_name="equity_snapshots")
+    equity = models.DecimalField(max_digits=32, decimal_places=12)
+    cash = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
+    mark_price = models.DecimalField(
+        max_digits=32, decimal_places=12, null=True, blank=True
+    )
+    taken_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "bots_equitysnapshot"
+        ordering = ["taken_at"]
+        indexes = [models.Index(fields=["bot", "-taken_at"])]
+
+
+class RiskRejection(models.Model):
+    """Surfaces why risk control blocked an order (FR-036)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bot = models.ForeignKey(Bot, on_delete=models.CASCADE, related_name="risk_rejections")
+    reason = models.CharField(max_length=255)
+    detail = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "bots_riskrejection"
+        ordering = ["-created_at"]

@@ -1,0 +1,148 @@
+import 'package:flutter/foundation.dart';
+
+import 'api_client.dart';
+import 'auth_state.dart';
+
+class PortfolioState extends ChangeNotifier {
+  PortfolioState(this.auth);
+
+  final AuthState auth;
+  ApiClient get api => auth.api;
+
+  List<Map<String, dynamic>> bots = [];
+  List<Map<String, dynamic>> wallet = [];
+  List<Map<String, dynamic>> strategies = [];
+  bool loading = false;
+  String? error;
+
+  Future<void> refresh() async {
+    if (!auth.isAuthenticated) return;
+    loading = true;
+    error = null;
+    notifyListeners();
+    try {
+      final botsRaw = await api.get('/api/v1/bots/');
+      bots = _asList(botsRaw);
+      final walletRaw = await api.get('/api/v1/wallet/accounts/');
+      wallet = _asList(walletRaw);
+      final stratRaw = await api.get('/api/v1/strategies/');
+      strategies = _asList(stratRaw);
+    } on ApiException catch (e) {
+      error = e.message;
+    } catch (e) {
+      error = e.toString();
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  List<Map<String, dynamic>> _asList(dynamic raw) {
+    if (raw is List) {
+      return raw.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+    }
+    if (raw is Map && raw['results'] is List) {
+      return (raw['results'] as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    }
+    return [];
+  }
+
+  Future<Map<String, dynamic>> createBot(Map<String, dynamic> body) async {
+    final data = await api.post('/api/v1/bots/', body: body);
+    await refresh();
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  Future<void> seedCash([String amount = '10000']) async {
+    await api.post('/api/v1/wallet/seed/', body: {'amount': amount});
+    await refresh();
+  }
+
+  Future<void> allocate(String botId, String amount) async {
+    await api.post('/api/v1/wallet/allocate/', body: {'bot_id': botId, 'amount': amount});
+    await refresh();
+  }
+
+  Future<void> deallocate(String botId, String amount) async {
+    await api.post('/api/v1/wallet/deallocate/', body: {'bot_id': botId, 'amount': amount});
+    await refresh();
+  }
+
+  Future<void> startBot(String id) async {
+    await api.post('/api/v1/bots/$id/start/');
+    await refresh();
+  }
+
+  Future<void> pauseBot(String id) async {
+    await api.post('/api/v1/bots/$id/pause/');
+    await refresh();
+  }
+
+  Future<void> stopBot(String id) async {
+    await api.post('/api/v1/bots/$id/stop/');
+    await refresh();
+  }
+
+  Future<void> liquidateBot(String id) async {
+    await api.post('/api/v1/bots/$id/liquidate/');
+    await refresh();
+  }
+
+  Future<List<Map<String, dynamic>>> trades(String botId) async {
+    final raw = await api.get('/api/v1/bots/$botId/trades/');
+    return _asList(raw);
+  }
+
+  Future<List<Map<String, dynamic>>> equity(String botId) async {
+    final raw = await api.get('/api/v1/bots/$botId/equity/');
+    return _asList(raw);
+  }
+
+  Future<List<Map<String, dynamic>>> riskRejections(String botId) async {
+    final raw = await api.get('/api/v1/bots/$botId/risk-rejections/');
+    return _asList(raw);
+  }
+
+  Future<void> manualTick(String botId) async {
+    await api.post('/api/v1/bots/$botId/tick/');
+    await refresh();
+  }
+
+  Future<Map<String, dynamic>> runBacktestGrid(Map<String, dynamic> body) async {
+    final data = await api.post('/api/v1/backtest/grid/', body: body);
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  Future<String> exportTradesCsv(String botId) async {
+    // ApiClient returns decoded JSON; for CSV use raw http via path that may 403 on free tier
+    final res = await api.get('/api/v1/bots/$botId/trades/export/');
+    if (res is String) return res;
+    // If server returned JSON error shape, rethrow
+    throw ApiException(403, res);
+  }
+
+  Future<Map<String, dynamic>> runBacktest(Map<String, dynamic> body) async {
+    final data = await api.post('/api/v1/backtest/', body: body);
+    return Map<String, dynamic>.from(data as Map);
+  }
+
+  String get availableCash {
+    for (final a in wallet) {
+      if (a['type'] == 'user_cash') {
+        return (a['available'] ?? a['balance'] ?? '0').toString();
+      }
+    }
+    return '0';
+  }
+
+  String get allocatedTotal {
+    for (final a in wallet) {
+      if (a['type'] == 'user_cash') {
+        return (a['allocated'] ?? '0').toString();
+      }
+    }
+    return '0';
+  }
+}

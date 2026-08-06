@@ -1,0 +1,217 @@
+"""Bot API serializers — money as strings (API spec)."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from rest_framework import serializers
+
+from bots.models import Bot, EquitySnapshot, Trade
+from bots.strategies import get_strategy
+
+
+class DecimalStringField(serializers.DecimalField):
+    def to_representation(self, value):
+        if value is None:
+            return None
+        return str(value)
+
+
+class BotSerializer(serializers.ModelSerializer):
+    allocation = DecimalStringField(
+        max_digits=32, decimal_places=12, required=False, default=Decimal("0")
+    )
+    max_position_pct = DecimalStringField(
+        max_digits=8, decimal_places=4, required=False, default=Decimal("25.00")
+    )
+    stop_loss_pct = DecimalStringField(
+        max_digits=8, decimal_places=4, required=False, allow_null=True
+    )
+    take_profit_pct = DecimalStringField(
+        max_digits=8, decimal_places=4, required=False, allow_null=True
+    )
+    max_daily_loss_pct = DecimalStringField(
+        max_digits=8, decimal_places=4, required=False, allow_null=True
+    )
+    max_drawdown_pct = DecimalStringField(
+        max_digits=8, decimal_places=4, required=False, default=Decimal("20.00")
+    )
+    acknowledge_live_risk = serializers.BooleanField(write_only=True, required=False)
+    equity = serializers.SerializerMethodField()
+    position_quantity = serializers.SerializerMethodField()
+    unrealised_pnl = serializers.SerializerMethodField()
+    realised_pnl = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Bot
+        fields = (
+            "id",
+            "name",
+            "venue",
+            "symbol",
+            "interval",
+            "strategy_key",
+            "strategy_params",
+            "allocation",
+            "max_position_pct",
+            "stop_loss_pct",
+            "take_profit_pct",
+            "max_daily_loss_pct",
+            "max_drawdown_pct",
+            "execution_mode",
+            "acknowledge_live_risk",
+            "status",
+            "last_error",
+            "last_tick_at",
+            "equity",
+            "position_quantity",
+            "unrealised_pnl",
+            "realised_pnl",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = (
+            "id",
+            "status",
+            "last_error",
+            "last_tick_at",
+            "equity",
+            "position_quantity",
+            "unrealised_pnl",
+            "realised_pnl",
+            "created_at",
+            "updated_at",
+        )
+
+    def _pos(self, obj):
+        return obj.positions.first()
+
+    def _mark_price(self, obj) -> Decimal | None:
+        snap = obj.equity_snapshots.order_by("-taken_at").first()
+        if snap and snap.mark_price is not None:
+            return snap.mark_price
+        return None
+
+    def get_position_quantity(self, obj):
+        pos = self._pos(obj)
+        return str(pos.quantity) if pos else "0"
+
+    def get_realised_pnl(self, obj):
+        pos = self._pos(obj)
+        return str(pos.realised_pnl) if pos else "0"
+
+    def get_unrealised_pnl(self, obj):
+        pos = self._pos(obj)
+        if not pos or pos.quantity <= 0 or pos.average_entry <= 0:
+            return "0"
+        mark = self._mark_price(obj)
+        if mark is None:
+            return "0"
+        return str((mark - pos.average_entry) * pos.quantity)
+
+    def get_equity(self, obj):
+        """Latest snapshot equity, else allocation + unrealised + realised."""
+        snap = obj.equity_snapshots.order_by("-taken_at").first()
+        if snap is not None:
+            return str(snap.equity)
+        pos = self._pos(obj)
+        realised = pos.realised_pnl if pos else Decimal("0")
+        unrealised = Decimal(self.get_unrealised_pnl(obj))
+        return str((obj.allocation or Decimal("0")) + unrealised + realised)
+
+    def validate(self, attrs):
+        mode = attrs.get(
+            "execution_mode",
+            getattr(self.instance, "execution_mode", Bot.ExecutionMode.SHADOW),
+        )
+        if mode == Bot.ExecutionMode.LIVE:
+            if not attrs.get("acknowledge_live_risk") and not getattr(
+                self.instance, "execution_mode", None
+            ) == Bot.ExecutionMode.LIVE:
+                raise serializers.ValidationError(
+                    {
+                        "acknowledge_live_risk": [
+                            "Live trading requires explicit risk acknowledgement."
+                        ]
+                    }
+                )
+            from bots.live_gates import LiveGateError, assert_user_can_use_live
+
+            try:
+                assert_user_can_use_live(self.context["request"].user)
+            except LiveGateError as exc:
+                raise serializers.ValidationError({"execution_mode": [str(exc)]}) from exc
+
+        strategy_key = attrs.get(
+            "strategy_key", getattr(self.instance, "strategy_key", None)
+        )
+        params = attrs.get(
+            "strategy_params",
+            getattr(self.instance, "strategy_params", {}) if self.instance else {},
+        )
+        if strategy_key:
+            try:
+                strategy = get_strategy(strategy_key)
+                attrs["strategy_params"] = strategy.validate_params(params or {})
+            except ValueError as exc:
+                raise serializers.ValidationError({"strategy_params": [str(exc)]}) from exc
+
+        # Tier limits
+        user = self.context["request"].user
+        venue = attrs.get("venue", getattr(self.instance, "venue", "paper") if self.instance else "paper")
+        if self.instance is None:
+            from billing.enforcement import TierLimitError, assert_can_create_bot
+
+            try:
+                assert_can_create_bot(user, execution_mode=mode, venue=venue)
+            except TierLimitError as exc:
+                raise serializers.ValidationError({"detail": [str(exc)]}) from exc
+        return attrs
+
+    def create(self, validated_data):
+        validated_data.pop("acknowledge_live_risk", None)
+        # Default SHADOW (FR-023)
+        validated_data.setdefault("execution_mode", Bot.ExecutionMode.SHADOW)
+        validated_data["owner"] = self.context["request"].user
+        # Capital moves only via wallet.allocate (ledger). Field starts at zero.
+        validated_data["allocation"] = Decimal("0")
+        return super().create(validated_data)
+
+    def update(self, instance, validated_data):
+        validated_data.pop("acknowledge_live_risk", None)
+        if instance.status == Bot.Status.RUNNING:
+            # Only risk limits editable while paused (E4-05)
+            raise serializers.ValidationError(
+                {"detail": "Stop or pause the bot before editing."}
+            )
+        return super().update(instance, validated_data)
+
+
+class TradeSerializer(serializers.ModelSerializer):
+    quantity = DecimalStringField(max_digits=32, decimal_places=12)
+    price = DecimalStringField(max_digits=32, decimal_places=12)
+    fee = DecimalStringField(max_digits=32, decimal_places=12)
+
+    class Meta:
+        model = Trade
+        fields = (
+            "id",
+            "symbol",
+            "side",
+            "quantity",
+            "price",
+            "fee",
+            "fee_asset",
+            "signal_reason",
+            "execution_mode",
+            "executed_at",
+            "client_order_id",
+        )
+
+
+class EquitySerializer(serializers.ModelSerializer):
+    equity = DecimalStringField(max_digits=32, decimal_places=12)
+
+    class Meta:
+        model = EquitySnapshot
+        fields = ("equity", "taken_at", "mark_price")

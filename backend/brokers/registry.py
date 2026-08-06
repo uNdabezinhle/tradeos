@@ -1,0 +1,84 @@
+"""venue + mode → configured adapter (engine never imports concrete adapters)."""
+
+from __future__ import annotations
+
+from brokers.base import BrokerAdapter, BrokerError
+from brokers.paper import PaperBroker
+
+
+def build_adapter(venue: str, mode: str, **kwargs) -> BrokerAdapter:
+    """
+    Resolve SIMULATED | SHADOW | LIVE.
+
+    LIVE requires platform flags + credentials passed as kwargs
+    (api_key, api_secret) from the engine after gate checks.
+    """
+    mode = (mode or "shadow").lower()
+    venue = (venue or "paper").lower()
+
+    if mode == "live":
+        from django.conf import settings
+
+        if not getattr(settings, "LIVE_TRADING_ENABLED", False):
+            raise BrokerError(
+                "Live trading is disabled (LIVE_TRADING_ENABLED=False).",
+                code="live_disabled",
+            )
+        if not getattr(settings, "LEGAL_LIVE_APPROVED", False):
+            raise BrokerError(
+                "Live trading blocked until LEGAL_LIVE_APPROVED=True (legal review gate).",
+                code="legal_gate",
+            )
+        if venue == "binance":
+            from brokers.binance_live import BinanceLiveAdapter
+
+            return BinanceLiveAdapter(
+                api_key=kwargs.get("api_key", ""),
+                api_secret=kwargs.get("api_secret", ""),
+                testnet=getattr(settings, "BINANCE_TESTNET", True),
+            )
+        if venue == "alpaca":
+            from brokers.alpaca import AlpacaAdapter
+
+            return AlpacaAdapter(
+                api_key=kwargs.get("api_key", ""),
+                api_secret=kwargs.get("api_secret", ""),
+                paper=kwargs.get("paper", True),
+            )
+        if venue == "luno":
+            from brokers.luno import LunoAdapter
+
+            return LunoAdapter(
+                api_key=kwargs.get("api_key", ""),
+                api_secret=kwargs.get("api_secret", ""),
+            )
+        if venue == "ibkr":
+            from brokers.ibkr import IBKRAdapter
+
+            return IBKRAdapter(paper=kwargs.get("paper", True))
+        raise BrokerError(f"Live adapter for {venue} is not available.", code="unknown_venue")
+
+    if mode == "simulated" or venue in ("paper", "simulated"):
+        return PaperBroker()
+
+    if venue == "binance":
+        from brokers.binance import ShadowBinanceAdapter
+
+        return ShadowBinanceAdapter()
+
+    if venue == "alpaca":
+        from brokers.alpaca import AlpacaAdapter
+
+        return AlpacaAdapter(paper=True)
+
+    if venue == "luno":
+        from brokers.luno import LunoAdapter
+
+        return LunoAdapter()
+
+    if venue == "ibkr":
+        from brokers.ibkr import IBKRAdapter
+
+        return IBKRAdapter(paper=True)
+
+    raise BrokerError(f"Unknown venue: {venue}", code="unknown_venue")

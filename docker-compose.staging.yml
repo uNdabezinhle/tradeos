@@ -1,0 +1,38 @@
+# Staging overlay — sandbox venues only, DEBUG=False, no live trading.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.staging.yml up --build
+
+services:
+  api:
+    environment:
+      DEBUG: "False"
+      ENFORCE_DEBUG_FALSE: "True"
+      SECRET_KEY: ${STAGING_SECRET_KEY:-staging-change-me-min-32-characters-long}
+      CREDENTIAL_KEY: ${CREDENTIAL_KEY}
+      LIVE_TRADING_ENABLED: "False"
+      LEGAL_LIVE_APPROVED: "False"
+      BILLING_ENABLED: "False"
+      BINANCE_TESTNET: "True"
+      USE_REDIS_CHANNEL_LAYER: "True"
+      REDIS_CACHE: "True"
+      JSON_LOGS: "True"
+      SENTRY_DSN: ${SENTRY_DSN:-}
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             daphne -b 0.0.0.0 -p 8000 config.asgi:application"
+
+  worker:
+    environment:
+      DEBUG: "False"
+      SECRET_KEY: ${STAGING_SECRET_KEY:-staging-change-me-min-32-characters-long}
+      CREDENTIAL_KEY: ${CREDENTIAL_KEY}
+      LIVE_TRADING_ENABLED: "False"
+      LEGAL_LIVE_APPROVED: "False"
+      BINANCE_TESTNET: "True"
+      USE_REDIS_CHANNEL_LAYER: "True"
+      REDIS_CACHE: "True"
+
+  beat:
+    environment:
+      DEBUG: "False"
+      SECRET_KEY: ${STAGING_SECRET_KEY:-staging-change-me-min-32-characters-long}
+      LIVE_TRADING_ENABLED: "False"

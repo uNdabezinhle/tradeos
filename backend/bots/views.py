@@ -1,0 +1,343 @@
+"""Bot CRUD, controls, strategies, trades, equity."""
+
+from __future__ import annotations
+
+from django.conf import settings
+from rest_framework import status, viewsets
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from accounts.models import ControlAuditLog
+from bots.models import Bot, EquitySnapshot, Trade
+from bots.serializers import BotSerializer, EquitySerializer, TradeSerializer
+from bots.strategies import list_strategies
+
+
+class BotViewSet(viewsets.ModelViewSet):
+    serializer_class = BotSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Bot.objects.filter(owner=self.request.user).prefetch_related(
+            "positions", "equity_snapshots"
+        )
+
+    def _audit(self, bot, action: str, detail: dict | None = None):
+        ControlAuditLog.objects.create(
+            user=self.request.user,
+            bot_id=bot.id,
+            action=action,
+            detail=detail or {},
+        )
+
+    @action(detail=True, methods=["post"])
+    def start(self, request, pk=None):
+        bot = self.get_object()
+        if bot.allocation <= 0:
+            return Response(
+                {"detail": "Cannot start a bot with zero allocation."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if bot.execution_mode == Bot.ExecutionMode.LIVE:
+            from bots.live_gates import LiveGateError, assert_live_bot_ready
+
+            try:
+                assert_live_bot_ready(request.user, bot)
+            except LiveGateError as exc:
+                return Response(
+                    {"detail": str(exc), "code": exc.code},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        from billing.enforcement import TierLimitError, assert_can_start_bot
+
+        try:
+            assert_can_start_bot(request.user, bot)
+        except TierLimitError as exc:
+            return Response(
+                {"detail": str(exc), "code": exc.code},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        bot.status = Bot.Status.RUNNING
+        bot.last_error = ""
+        bot.save(update_fields=["status", "last_error", "updated_at"])
+        self._audit(bot, "bot.start")
+        # Immediate first tick (E4-03)
+        from django.conf import settings
+
+        from bots.engine import run_tick_sync
+        from bots.tasks import tick_bot
+
+        if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False) or settings.DEBUG:
+            # Sync path for local/dev and tests so start is deterministic.
+            run_tick_sync(bot.id)
+        else:
+            tick_bot.delay(str(bot.id))
+        bot.refresh_from_db()
+        return Response(BotSerializer(bot, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def pause(self, request, pk=None):
+        bot = self.get_object()
+        bot.status = Bot.Status.PAUSED
+        bot.save(update_fields=["status", "updated_at"])
+        self._audit(bot, "bot.pause")
+        return Response(BotSerializer(bot, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def stop(self, request, pk=None):
+        bot = self.get_object()
+        bot.status = Bot.Status.STOPPED
+        bot.save(update_fields=["status", "updated_at"])
+        self._audit(bot, "bot.stop")
+        return Response(BotSerializer(bot, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def liquidate(self, request, pk=None):
+        bot = self.get_object()
+        self._audit(bot, "bot.liquidate")
+        from bots.engine import liquidate_bot_sync
+
+        result = liquidate_bot_sync(bot.id)
+        bot.refresh_from_db()
+        payload = BotSerializer(bot, context={"request": request}).data
+        payload["liquidation"] = result
+        if not result.get("ok"):
+            return Response(payload, status=status.HTTP_502_BAD_GATEWAY)
+        return Response(payload)
+
+    @action(detail=True, methods=["get"])
+    def trades(self, request, pk=None):
+        bot = self.get_object()
+        qs = Trade.objects.filter(bot=bot)[:200]
+        return Response(TradeSerializer(qs, many=True).data)
+
+    @action(detail=True, methods=["get"])
+    def equity(self, request, pk=None):
+        bot = self.get_object()
+        qs = EquitySnapshot.objects.filter(bot=bot).order_by("taken_at")[:500]
+        return Response(EquitySerializer(qs, many=True).data)
+
+    @action(detail=True, methods=["get"], url_path="risk-rejections")
+    def risk_rejections(self, request, pk=None):
+        bot = self.get_object()
+        from bots.models import RiskRejection
+
+        rows = RiskRejection.objects.filter(bot=bot)[:50]
+        return Response(
+            [
+                {
+                    "id": str(r.id),
+                    "reason": r.reason,
+                    "detail": r.detail,
+                    "created_at": r.created_at.isoformat(),
+                }
+                for r in rows
+            ]
+        )
+
+    @action(detail=True, methods=["get"], url_path="trades/export")
+    def trades_export(self, request, pk=None):
+        """CSV export of trade history (paid tiers — FR-065)."""
+        from billing.enforcement import user_tier
+
+        tier = user_tier(request.user)
+        if not tier.export_csv and not settings.DEBUG:
+            return Response(
+                {"detail": "CSV export requires Trader tier or higher."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        bot = self.get_object()
+        import csv
+        import io
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "executed_at",
+                "symbol",
+                "side",
+                "quantity",
+                "price",
+                "fee",
+                "fee_asset",
+                "signal_reason",
+                "execution_mode",
+                "client_order_id",
+            ]
+        )
+        for t in Trade.objects.filter(bot=bot).order_by("-executed_at")[:5000]:
+            writer.writerow(
+                [
+                    t.executed_at.isoformat(),
+                    t.symbol,
+                    t.side,
+                    str(t.quantity),
+                    str(t.price),
+                    str(t.fee),
+                    t.fee_asset,
+                    t.signal_reason,
+                    t.execution_mode,
+                    t.client_order_id,
+                ]
+            )
+        from django.http import HttpResponse
+
+        self._audit(bot, "bot.trades_export", {"rows": Trade.objects.filter(bot=bot).count()})
+        resp = HttpResponse(buf.getvalue(), content_type="text/csv")
+        resp["Content-Disposition"] = f'attachment; filename="trades-{bot.id}.csv"'
+        return resp
+
+    @action(detail=True, methods=["post"])
+    def reconcile(self, request, pk=None):
+        """Compare local position to venue balances (LIVE only)."""
+        bot = self.get_object()
+        from bots.reconciliation import reconcile_bot
+
+        report = reconcile_bot(bot)
+        self._audit(bot, "bot.reconcile", report)
+        return Response(report)
+
+    @action(detail=True, methods=["post"])
+    def tick(self, request, pk=None):
+        """Manual tick for debugging / immediate evaluation (auth required)."""
+        bot = self.get_object()
+        if bot.status != Bot.Status.RUNNING:
+            return Response(
+                {"detail": "Bot must be running to tick."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        from bots.engine import run_tick_sync
+
+        result = run_tick_sync(bot.id)
+        bot.refresh_from_db()
+        return Response(
+            {
+                "tick": result,
+                "bot": BotSerializer(bot, context={"request": request}).data,
+            }
+        )
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def strategies_list(request):
+    return Response(list_strategies())
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def backtest_start(request):
+    """
+    Run a strategy over historical/synthetic candles.
+    Sync in DEBUG/eager mode; Celery task otherwise.
+    """
+    from decimal import Decimal, InvalidOperation
+
+    from bots.tasks import run_backtest_task
+
+    data = request.data
+    strategy_key = data.get("strategy_key")
+    if not strategy_key:
+        return Response(
+            {"detail": "strategy_key is required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        allocation = Decimal(str(data.get("allocation", "10000")))
+        max_position_pct = Decimal(str(data.get("max_position_pct", "25")))
+        stop_loss = data.get("stop_loss_pct")
+        take_profit = data.get("take_profit_pct")
+        stop_loss_pct = Decimal(str(stop_loss)) if stop_loss is not None else Decimal("5")
+        take_profit_pct = Decimal(str(take_profit)) if take_profit is not None else None
+    except (InvalidOperation, TypeError):
+        return Response(
+            {"detail": "Invalid numeric field."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    payload = {
+        "strategy_key": strategy_key,
+        "strategy_params": data.get("strategy_params") or {},
+        "symbol": data.get("symbol", "BTC/USDT"),
+        "interval": data.get("interval", "1h"),
+        "allocation": str(allocation),
+        "max_position_pct": str(max_position_pct),
+        "stop_loss_pct": str(stop_loss_pct) if stop_loss_pct is not None else None,
+        "take_profit_pct": str(take_profit_pct) if take_profit_pct is not None else None,
+        "use_synthetic": bool(data.get("use_synthetic", True)),
+        "bars": int(data.get("bars", 500)),
+        "from": data.get("from"),
+        "to": data.get("to"),
+    }
+
+    from django.conf import settings
+
+    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False) or settings.DEBUG:
+        result = run_backtest_task(payload)
+        return Response(result, status=status.HTTP_200_OK)
+
+    async_result = run_backtest_task.delay(payload)
+    return Response({"task_id": async_result.id, "status": "pending"}, status=status.HTTP_202_ACCEPTED)
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def backtest_status(request, task_id: str):
+    from celery.result import AsyncResult
+
+    result = AsyncResult(task_id)
+    if result.state == "PENDING":
+        return Response({"status": "pending", "task_id": task_id})
+    if result.state == "FAILURE":
+        return Response(
+            {"status": "failed", "detail": str(result.result)},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+    if result.ready():
+        data = result.result
+        if isinstance(data, dict):
+            data = {**data, "status": "complete"}
+            return Response(data)
+    return Response({"status": result.state.lower(), "task_id": task_id})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def backtest_grid(request):
+    """Parameter grid comparison with mandatory overfitting warning (E6-03)."""
+    from decimal import Decimal, InvalidOperation
+
+    from bots.backtest import generate_synthetic_candles, run_param_grid
+
+    data = request.data
+    strategy_key = data.get("strategy_key")
+    grid = data.get("grid") or {}
+    if not strategy_key or not isinstance(grid, dict) or not grid:
+        return Response(
+            {"detail": "strategy_key and grid are required."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        allocation = Decimal(str(data.get("allocation", "10000")))
+    except (InvalidOperation, TypeError):
+        return Response(
+            {"detail": "Invalid allocation."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    candles = generate_synthetic_candles(n=int(data.get("bars", 200)))
+    try:
+        result = run_param_grid(
+            strategy_key=strategy_key,
+            base_params=data.get("strategy_params") or {},
+            grid=grid,
+            symbol=data.get("symbol", "BTC/USDT"),
+            candles=candles,
+            allocation=allocation,
+            max_combinations=int(data.get("max_combinations", 40)),
+        )
+    except Exception as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response(result)

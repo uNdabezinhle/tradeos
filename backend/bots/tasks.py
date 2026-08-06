@@ -1,0 +1,168 @@
+"""Celery tasks — per-bot ticks with Redis locks and interval-aware beat."""
+
+from __future__ import annotations
+
+import logging
+
+from celery import shared_task
+from django.core.cache import cache
+from django.utils import timezone
+
+logger = logging.getLogger("bots.tasks")
+
+LOCK_TTL = 300
+
+# Map bot interval strings to minimum seconds between ticks
+INTERVAL_SECONDS = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+}
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=5)
+def tick_bot(self, bot_id: str):
+    lock_key = f"tick-lock:{bot_id}"
+    acquired = cache.add(lock_key, self.request.id or "1", timeout=LOCK_TTL)
+    if not acquired:
+        logger.info("Skipping overlapping tick for bot %s", bot_id)
+        return {"ok": False, "error": "lock_not_acquired"}
+    try:
+        from bots.engine import run_tick_sync
+
+        return run_tick_sync(bot_id)
+    finally:
+        cache.delete(lock_key)
+
+
+@shared_task
+def dispatch_ticks():
+    """
+    Beat fan-out every 60s: only enqueue bots whose interval is due.
+
+    A bot on 1h is ticked at most once per hour (based on last_tick_at).
+    """
+    from bots.models import Bot
+
+    if cache.get("global_beat_paused"):
+        logger.warning("Beat paused via kill switch / pause_beat")
+        return {"dispatched": 0, "paused": True}
+
+    now = timezone.now()
+    running = Bot.objects.filter(status=Bot.Status.RUNNING).only(
+        "id", "interval", "last_tick_at"
+    )
+    dispatched = 0
+    skipped = 0
+    for bot in running:
+        period = INTERVAL_SECONDS.get(bot.interval, 3600)
+        if bot.last_tick_at is not None:
+            elapsed = (now - bot.last_tick_at).total_seconds()
+            if elapsed < period - 5:  # small slack for beat jitter
+                skipped += 1
+                continue
+        tick_bot.delay(str(bot.id))
+        dispatched += 1
+    return {"dispatched": dispatched, "skipped_not_due": skipped}
+
+
+@shared_task
+def run_backtest_task(payload: dict) -> dict:
+    """Execute backtest; always returns SIMULATED mode + disclaimer."""
+    from decimal import Decimal
+
+    from bots.backtest import generate_synthetic_candles, run_backtest
+
+    if payload.get("use_synthetic", True):
+        candles = generate_synthetic_candles(n=int(payload.get("bars", 500)))
+    else:
+        import asyncio
+
+        from brokers.registry import build_adapter
+
+        adapter = build_adapter(payload.get("venue", "binance"), "shadow")
+
+        async def _fetch():
+            return await adapter.get_candles(
+                payload.get("symbol", "BTC/USDT"),
+                payload.get("interval", "1h"),
+                limit=int(payload.get("bars", 500)),
+            )
+
+        try:
+            candles = asyncio.run(_fetch())
+        except Exception as exc:
+            logger.warning("Venue candles failed (%s); falling back to synthetic", exc)
+            candles = generate_synthetic_candles(n=int(payload.get("bars", 500)))
+
+    stop = payload.get("stop_loss_pct")
+    take = payload.get("take_profit_pct")
+    result = run_backtest(
+        strategy_key=payload["strategy_key"],
+        strategy_params=payload.get("strategy_params") or {},
+        symbol=payload.get("symbol", "BTC/USDT"),
+        candles=candles,
+        allocation=Decimal(str(payload.get("allocation", "10000"))),
+        max_position_pct=Decimal(str(payload.get("max_position_pct", "25"))),
+        stop_loss_pct=Decimal(str(stop)) if stop is not None else Decimal("5"),
+        take_profit_pct=Decimal(str(take)) if take is not None else None,
+    )
+    return {
+        "status": "complete",
+        "mode": result.mode,
+        "disclaimer": result.disclaimer,
+        "metrics": result.metrics,
+        "equity_curve": result.equity_curve,
+        "trades": result.trades,
+    }
+
+
+@shared_task
+def reconcile_all_live():
+    """Periodic reconciliation for all running LIVE bots."""
+    from bots.models import Bot
+    from bots.reconciliation import reconcile_bot
+    from ops.alerts import emit_alert
+
+    reports = []
+    for bot in Bot.objects.filter(
+        status=Bot.Status.RUNNING, execution_mode=Bot.ExecutionMode.LIVE
+    ):
+        report = reconcile_bot(bot)
+        reports.append(report)
+        if report.get("diverged"):
+            emit_alert(
+                "reconciliation_divergence",
+                severity="sev2",
+                message=f"Bot {bot.id} position divergence",
+                detail=report,
+            )
+    return {"checked": len(reports), "reports": reports}
+
+
+@shared_task
+def check_ledger_balance():
+    """Sev-1 if any recent ledger transaction has unbalanced legs."""
+    from decimal import Decimal
+
+    from django.db.models import Sum
+
+    from ops.alerts import emit_alert
+    from wallet.models import LedgerTransaction
+
+    bad = []
+    for tx in LedgerTransaction.objects.order_by("-created_at")[:200]:
+        total = tx.entries.aggregate(s=Sum("amount"))["s"] or Decimal("0")
+        if total != Decimal("0"):
+            bad.append(str(tx.reference))
+    if bad:
+        emit_alert(
+            "ledger_imbalance",
+            severity="sev1",
+            message=f"Ledger imbalance on {len(bad)} transaction(s)",
+            detail={"references": bad[:20]},
+        )
+    return {"imbalanced": bad}

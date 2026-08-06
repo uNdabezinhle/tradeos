@@ -1,0 +1,369 @@
+"""
+Bot tick loop — the critical path.
+
+Ordering (doc 03):
+  lock → adapter → forced_exit → strategy → risk check → place_order
+  → record trade → equity snapshot → publish
+
+ORM stays on the calling thread (Celery/Django). Only venue I/O uses asyncio
+so SQLite does not deadlock under sync_to_async thread hops.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+from decimal import ROUND_DOWN, Decimal
+from typing import Any
+
+from django.db import transaction
+from django.utils import timezone
+
+from bots.models import Bot, EquitySnapshot, Position, RiskRejection, Trade
+from bots.risk import Intent, RiskContext, RiskManager, Signal
+from bots.strategies import Candle as StrategyCandle
+from bots.strategies import get_strategy
+from brokers.base import BrokerError, OrderSide
+from brokers.registry import build_adapter
+
+logger = logging.getLogger("bots.engine")
+
+risk_manager = RiskManager()
+
+
+def client_order_id(bot_id, intent: str, candle_ts: int) -> str:
+    """Deterministic ID so retries cannot double-fill (ADR-004, FR-032)."""
+    raw = f"{bot_id}:{intent}:{candle_ts}"
+    return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+
+def _position_for(bot: Bot) -> Position:
+    pos, _ = Position.objects.get_or_create(
+        bot=bot, symbol=bot.symbol, defaults={"quantity": Decimal("0")}
+    )
+    return pos
+
+
+def _equity(bot: Bot, pos: Position, mark: Decimal) -> Decimal:
+    unrealised = Decimal("0")
+    if pos.quantity > 0 and pos.average_entry > 0:
+        unrealised = (mark - pos.average_entry) * pos.quantity
+    return bot.allocation + unrealised + pos.realised_pnl
+
+
+def _await(coro):
+    """Run a single coroutine from sync code."""
+    return asyncio.run(coro)
+
+
+def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
+    if Trade.objects.filter(client_order_id=order.client_order_id).exists():
+        return
+
+    Trade.objects.create(
+        bot=bot,
+        symbol=order.symbol,
+        side=order.side.value,
+        quantity=order.quantity,
+        price=order.price,
+        fee=order.fee,
+        fee_asset=order.fee_asset,
+        client_order_id=order.client_order_id,
+        signal_reason=reason,
+        execution_mode=bot.execution_mode,
+        executed_at=timezone.now(),
+    )
+
+    with transaction.atomic():
+        pos = Position.objects.select_for_update().get(pk=pos.pk)
+        if order.side == OrderSide.BUY:
+            new_qty = pos.quantity + order.quantity
+            if new_qty > 0:
+                pos.average_entry = (
+                    (pos.average_entry * pos.quantity) + (order.price * order.quantity)
+                ) / new_qty
+            pos.quantity = new_qty
+        else:
+            exit_qty = min(pos.quantity, order.quantity)
+            if pos.average_entry > 0 and exit_qty > 0:
+                pos.realised_pnl += (order.price - pos.average_entry) * exit_qty - order.fee
+            pos.quantity = pos.quantity - exit_qty
+            if pos.quantity == 0:
+                pos.average_entry = Decimal("0")
+        pos.save()
+
+
+def _snapshot(bot: Bot, equity: Decimal, mark: Decimal) -> None:
+    EquitySnapshot.objects.create(
+        bot=bot,
+        equity=equity,
+        cash=bot.allocation,
+        mark_price=mark,
+        taken_at=timezone.now(),
+    )
+
+
+def _touch_bot(bot: Bot, peak: Decimal, *, clear_error: bool = True) -> None:
+    bot.peak_equity = peak
+    bot.last_tick_at = timezone.now()
+    if clear_error:
+        bot.last_error = ""
+        bot.save(update_fields=["peak_equity", "last_tick_at", "last_error", "updated_at"])
+    else:
+        bot.save(update_fields=["peak_equity", "last_tick_at", "updated_at"])
+
+
+def run_tick_sync(bot_id) -> dict[str, Any]:
+    """Synchronous tick entry for Celery / views / tests."""
+    try:
+        bot = Bot.objects.get(id=bot_id)
+    except Bot.DoesNotExist:
+        return {"ok": False, "error": "bot_not_found"}
+
+    if bot.status != Bot.Status.RUNNING:
+        return {"ok": False, "error": "not_running", "status": bot.status}
+
+    try:
+        adapter = _build_adapter_for_bot(bot)
+    except Exception as exc:
+        bot.last_error = str(exc)[:2000]
+        bot.status = Bot.Status.ERROR
+        bot.save(update_fields=["last_error", "status", "updated_at"])
+        return {"ok": False, "error": str(exc)}
+
+    try:
+        candles = _await(adapter.get_candles(bot.symbol, bot.interval, limit=220))
+        quote = _await(adapter.get_quote(bot.symbol))
+    except BrokerError as exc:
+        bot.last_error = str(exc)[:2000]
+        bot.status = Bot.Status.ERROR
+        bot.save(update_fields=["last_error", "status", "updated_at"])
+        return {"ok": False, "error": str(exc), "retryable": exc.retryable}
+
+    if not candles:
+        return {"ok": False, "error": "no_candles"}
+
+    mark = quote.mid
+    candle_ts = candles[-1].ts
+    pos = _position_for(bot)
+
+    equity = _equity(bot, pos, mark)
+    peak = max(bot.peak_equity or Decimal("0"), equity)
+
+    ctx = RiskContext(
+        allocation=bot.allocation,
+        cash=bot.allocation,
+        position_quantity=pos.quantity,
+        average_entry=pos.average_entry,
+        mark_price=mark,
+        peak_equity=peak if peak > 0 else equity,
+        equity=equity,
+        max_position_pct=bot.max_position_pct,
+        stop_loss_pct=bot.stop_loss_pct,
+        take_profit_pct=bot.take_profit_pct,
+        max_drawdown_pct=bot.max_drawdown_pct,
+    )
+
+    strategy = get_strategy(bot.strategy_key)
+    strat_candles = [
+        StrategyCandle(c.open, c.high, c.low, c.close, c.volume, c.ts) for c in candles
+    ]
+    signal: Signal = strategy.evaluate(strat_candles, bot.strategy_params or {})
+    decision = risk_manager.evaluate(ctx, signal)
+
+    result: dict[str, Any] = {
+        "ok": True,
+        "bot_id": str(bot.id),
+        "intent": decision.intent.value,
+        "allowed": decision.allowed,
+        "reason": decision.reason,
+        "equity": str(equity),
+    }
+
+    if not decision.allowed:
+        RiskRejection.objects.create(
+            bot=bot, reason=decision.reason[:255], detail=result
+        )
+        _snapshot(bot, equity, mark)
+        _touch_bot(bot, peak)
+        _publish_tick(bot, result)
+        return result
+
+    if decision.intent == Intent.HOLD:
+        _snapshot(bot, equity, mark)
+        _touch_bot(bot, peak)
+        _publish_tick(bot, result)
+        return result
+
+    side = OrderSide.BUY if decision.intent == Intent.ENTER_LONG else OrderSide.SELL
+    if decision.intent == Intent.ENTER_LONG:
+        notional = bot.allocation * decision.size_pct
+        if mark <= 0 or notional <= 0:
+            RiskRejection.objects.create(
+                bot=bot, reason="Zero size after risk sizing", detail=result
+            )
+            _snapshot(bot, equity, mark)
+            _touch_bot(bot, peak)
+            return result
+        quantity = notional / mark
+    else:
+        quantity = pos.quantity
+
+    if quantity <= 0:
+        _snapshot(bot, equity, mark)
+        _touch_bot(bot, peak)
+        return result
+
+    coid = client_order_id(bot.id, decision.intent.value, candle_ts)
+    try:
+        order = _await(
+            adapter.place_order(
+                symbol=bot.symbol,
+                side=side,
+                quantity=quantity,
+                client_order_id=coid,
+            )
+        )
+    except BrokerError as exc:
+        bot.last_error = str(exc)[:2000]
+        bot.status = Bot.Status.ERROR
+        bot.save(update_fields=["last_error", "status", "updated_at"])
+        return {"ok": False, "error": str(exc), "retryable": exc.retryable}
+
+    _apply_fill(bot, pos, order, decision.reason)
+    pos = _position_for(bot)
+    equity = _equity(bot, pos, mark)
+    peak = max(peak, equity)
+    _snapshot(bot, equity, mark)
+    _touch_bot(bot, peak)
+    result["fill"] = {
+        "client_order_id": order.client_order_id,
+        "price": str(order.price),
+        "quantity": str(order.quantity),
+        "side": order.side.value,
+    }
+    result["equity"] = str(equity)
+    _publish_tick(bot, result)
+    return result
+
+
+def _build_adapter_for_bot(bot: Bot):
+    """Resolve adapter; for LIVE, decrypt credentials after gates."""
+    if bot.execution_mode != Bot.ExecutionMode.LIVE:
+        return build_adapter(bot.venue, bot.execution_mode)
+
+    from accounts.crypto import decrypt_credentials
+    from bots.live_gates import assert_live_bot_ready
+
+    cred = assert_live_bot_ready(bot.owner, bot)
+    secrets = decrypt_credentials(bytes(cred.ciphertext))
+    from django.utils import timezone as dj_tz
+
+    cred.last_used_at = dj_tz.now()
+    cred.save(update_fields=["last_used_at"])
+    return build_adapter(
+        bot.venue,
+        "live",
+        api_key=secrets["api_key"],
+        api_secret=secrets["api_secret"],
+    )
+
+
+def _publish_tick(bot: Bot, result: dict[str, Any]) -> None:
+    """Thin WebSocket notification — client refetches REST (ADR-007)."""
+    try:
+        from asgiref.sync import async_to_sync
+        from channels.layers import get_channel_layer
+
+        layer = get_channel_layer()
+        if layer is None:
+            return
+        async_to_sync(layer.group_send)(
+            f"user_{bot.owner_id}",
+            {
+                "type": "bot.tick",
+                "bot_id": str(bot.id),
+                "equity": result.get("equity"),
+                "intent": result.get("intent"),
+            },
+        )
+    except Exception:
+        logger.debug("WS publish skipped", exc_info=True)
+
+
+def liquidate_bot_sync(bot_id) -> dict[str, Any]:
+    """Close the entire position at market and stop the bot (FR-027)."""
+    try:
+        bot = Bot.objects.get(id=bot_id)
+    except Bot.DoesNotExist:
+        return {"ok": False, "error": "bot_not_found"}
+
+    bot.status = Bot.Status.LIQUIDATING
+    bot.save(update_fields=["status", "updated_at"])
+
+    try:
+        adapter = _build_adapter_for_bot(bot)
+    except Exception as exc:
+        bot.last_error = f"Liquidation failed: {exc}"[:2000]
+        bot.status = Bot.Status.ERROR
+        bot.save(update_fields=["last_error", "status", "updated_at"])
+        return {"ok": False, "error": str(exc)}
+    pos = _position_for(bot)
+    result: dict[str, Any] = {"ok": True, "bot_id": str(bot.id), "liquidated": False}
+
+    if pos.quantity > 0:
+        try:
+            quote = _await(adapter.get_quote(bot.symbol))
+            candles = _await(adapter.get_candles(bot.symbol, bot.interval, limit=2))
+            candle_ts = candles[-1].ts if candles else int(timezone.now().timestamp())
+            symbols = _await(adapter.get_symbols())
+            spec = next((s for s in symbols if s.symbol == bot.symbol), None)
+            qty = pos.quantity
+            if spec is not None:
+                steps = (qty / spec.step_size).to_integral_value(rounding=ROUND_DOWN)
+                qty = steps * spec.step_size
+                if qty < spec.min_quantity:
+                    pos.quantity = Decimal("0")
+                    pos.average_entry = Decimal("0")
+                    pos.save(update_fields=["quantity", "average_entry", "updated_at"])
+                    qty = Decimal("0")
+            if qty > 0:
+                coid = client_order_id(bot.id, "liquidate", candle_ts)
+                order = _await(
+                    adapter.place_order(
+                        symbol=bot.symbol,
+                        side=OrderSide.SELL,
+                        quantity=qty,
+                        client_order_id=coid,
+                    )
+                )
+                _apply_fill(
+                    bot, pos, order, "Manual liquidation — full exit at market"
+                )
+                pos = _position_for(bot)
+                if pos.quantity > 0 and (
+                    spec is None or pos.quantity < spec.min_quantity
+                ):
+                    pos.quantity = Decimal("0")
+                    pos.average_entry = Decimal("0")
+                    pos.save(update_fields=["quantity", "average_entry", "updated_at"])
+                result["liquidated"] = True
+                result["fill"] = {
+                    "client_order_id": order.client_order_id,
+                    "price": str(order.price),
+                    "quantity": str(order.quantity),
+                }
+                mark = quote.mid
+                pos = _position_for(bot)
+                equity = _equity(bot, pos, mark)
+                _snapshot(bot, equity, mark)
+        except BrokerError as exc:
+            bot.last_error = f"Liquidation failed: {exc}"[:2000]
+            bot.status = Bot.Status.ERROR
+            bot.save(update_fields=["last_error", "status", "updated_at"])
+            return {"ok": False, "error": str(exc), "retryable": exc.retryable}
+
+    bot.status = Bot.Status.STOPPED
+    bot.save(update_fields=["status", "updated_at"])
+    return result

@@ -1,0 +1,14 @@
+"""Root URL configuration — API v1."""
+
+from django.contrib import admin
+from django.urls import include, path
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/v1/auth/", include("accounts.urls")),
+    path("api/v1/wallet/", include("wallet.urls")),
+    path("api/v1/billing/", include("billing.urls")),
+    path("api/v1/ops/", include("ops.urls")),
+    path("api/v1/public/", include("api_public.urls")),
+    path("api/v1/", include("bots.urls")),
+]
