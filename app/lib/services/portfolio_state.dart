@@ -100,6 +100,12 @@ class PortfolioState extends ChangeNotifier {
     return _asList(raw);
   }
 
+  /// Shadow vs backtest replay over the same candles (422 when unavailable).
+  Future<Map<String, dynamic>> drift(String botId, {int days = 30}) async {
+    final raw = await api.get('/api/v1/bots/$botId/drift/?days=$days');
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
   Future<List<Map<String, dynamic>>> riskRejections(String botId) async {
     final raw = await api.get('/api/v1/bots/$botId/risk-rejections/');
     return _asList(raw);

@@ -118,6 +118,32 @@ class BotViewSet(viewsets.ModelViewSet):
         qs = EquitySnapshot.objects.filter(bot=bot).order_by("taken_at")[:500]
         return Response(EquitySerializer(qs, many=True).data)
 
+    @action(detail=True, methods=["get"])
+    def drift(self, request, pk=None):
+        """Shadow vs backtest replay over the same candles (?days=30, max 90)."""
+        from bots.drift import DriftUnavailable, build_drift_report
+        from brokers.base import BrokerError
+
+        bot = self.get_object()
+        try:
+            days = int(request.query_params.get("days", 30))
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "days must be an integer."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        try:
+            return Response(build_drift_report(bot, days=days))
+        except DriftUnavailable as exc:
+            return Response(
+                {"detail": str(exc), "code": exc.code},
+                status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            )
+        except BrokerError as exc:
+            return Response(
+                {"detail": f"Could not load candles: {exc}", "code": "venue_error"},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
     @action(detail=True, methods=["get"], url_path="risk-rejections")
     def risk_rejections(self, request, pk=None):
         bot = self.get_object()

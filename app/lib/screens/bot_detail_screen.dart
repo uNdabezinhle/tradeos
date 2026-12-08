@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/api_client.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/mode_badge.dart';
@@ -21,6 +22,9 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
   List<Map<String, dynamic>> trades = [];
   List<Map<String, dynamic>> equity = [];
   List<Map<String, dynamic>> rejections = [];
+  Map<String, dynamic>? drift;
+  String? driftError;
+  bool driftBusy = false;
   bool loading = true;
   String? error;
 
@@ -61,6 +65,93 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
         loading = false;
       });
     }
+  }
+
+  Future<void> _checkDrift() async {
+    setState(() {
+      driftBusy = true;
+      driftError = null;
+    });
+    try {
+      final d = await context.read<PortfolioState>().drift(widget.botId);
+      if (!mounted) return;
+      setState(() => drift = d);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => driftError = e is ApiException ? e.message : e.toString());
+    } finally {
+      if (mounted) setState(() => driftBusy = false);
+    }
+  }
+
+  Widget _driftCard() {
+    final d = Map<String, dynamic>.from(drift?['drift'] as Map? ?? {});
+    final shadow = Map<String, dynamic>.from(drift?['shadow'] as Map? ?? {});
+    final backtest = Map<String, dynamic>.from(drift?['backtest'] as Map? ?? {});
+    final causes = (d['likely_causes'] as List?)?.map((c) => c.toString()).toList() ?? [];
+    final verdict = d['verdict']?.toString() ?? '';
+    final color = switch (verdict) {
+      'aligned' => TradeosColors.profit,
+      'minor' => TradeosColors.warning,
+      _ => TradeosColors.loss,
+    };
+    Widget kv(String k, String v) => Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(k, style: const TextStyle(color: TradeosColors.textMuted, fontSize: 13)),
+              Text(v, style: tabular(const TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+            ],
+          ),
+        );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text('Shadow vs backtest', style: TextStyle(fontWeight: FontWeight.w700)),
+                ),
+                TextButton(
+                  onPressed: driftBusy ? null : _checkDrift,
+                  child: Text(drift == null ? 'Check drift' : 'Refresh'),
+                ),
+              ],
+            ),
+            const Text(
+              'Replays this bot\'s strategy over the same candles its shadow run saw.',
+              style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+            ),
+            if (driftBusy) const LinearProgressIndicator(),
+            if (driftError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(driftError!, style: const TextStyle(color: TradeosColors.warning, fontSize: 12)),
+              ),
+            if (drift != null) ...[
+              kv('Shadow return', '${shadow['return_pct']}%'),
+              kv('Backtest return', '${backtest['return_pct']}%'),
+              kv('Gap', '${d['return_gap_pct']} pts'),
+              kv('Trades matched', '${d['matched_trades']} (${d['match_rate_pct']}%)'),
+              if (d['avg_execution_cost_bps'] != null)
+                kv('Fill cost vs model', '${d['avg_execution_cost_bps']} bps'),
+              const SizedBox(height: 10),
+              Text(d['verdict_text']?.toString() ?? '',
+                  style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+              for (final c in causes)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text('• $c', style: const TextStyle(fontSize: 12, color: TradeosColors.textMuted)),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _promptAmount({
@@ -293,6 +384,10 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                             ),
                           ),
                         ),
+                  ],
+                  if (mode == 'shadow') ...[
+                    const SizedBox(height: 16),
+                    _driftCard(),
                   ],
                   const SizedBox(height: 20),
                   const Text('Equity curve', style: TextStyle(fontWeight: FontWeight.w700)),

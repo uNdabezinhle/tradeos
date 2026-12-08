@@ -202,6 +202,13 @@ past data still work on data they never saw.*
 - In-sample vs out-of-sample shown side by side, with a plain-language verdict
 - Out-of-sample windows warm up on prior candles but never trade them
 
+**E6-06** · 5 pts · *As a trader, I want to know whether my shadow bot is
+behaving like its backtest.*
+- `GET /api/v1/bots/{id}/drift/` replays the bot's strategy, params and risk
+  settings over the same closed candles; compares return, trades and fills
+- Lists likely causes (forming candles, missed ticks, worse fills, open
+  position at window start); venues without history return 422
+
 ---
 
 ## E7 — Client app
