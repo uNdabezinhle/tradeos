@@ -82,9 +82,14 @@ def run_backtest(
     take_profit_pct: Decimal | None = None,
     max_drawdown_pct: Decimal = Decimal("20"),
     fee_rate: Decimal = Decimal("0.001"),
+    trade_start: int = 0,
 ) -> BacktestResult:
+    """Simulate ``candles``. Bars before ``trade_start`` are history only: the
+    strategy sees them (indicator warm-up) but nothing trades or is measured."""
     if len(candles) < 5:
         raise ValueError("Need at least 5 candles for a backtest")
+    if not 0 <= trade_start < len(candles) - 1:
+        raise ValueError("trade_start must leave at least 2 bars to trade")
 
     strategy = get_strategy(strategy_key)
     params = strategy.validate_params(strategy_params or {})
@@ -104,7 +109,7 @@ def run_backtest(
 
     strat_all = _to_strategy_candles(candles)
 
-    for i in range(len(candles)):
+    for i in range(trade_start, len(candles)):
         window = strat_all[: i + 1]
         c = candles[i]
         mark = c.close

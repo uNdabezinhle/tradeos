@@ -125,7 +125,29 @@ class PortfolioState extends ChangeNotifier {
 
   Future<Map<String, dynamic>> runBacktest(Map<String, dynamic> body) async {
     final data = await api.post('/api/v1/backtest/', body: body);
-    return Map<String, dynamic>.from(data as Map);
+    return _awaitBacktest(data);
+  }
+
+  Future<Map<String, dynamic>> runWalkForward(Map<String, dynamic> body) async {
+    final data = await api.post('/api/v1/backtest/walk-forward/', body: body);
+    return _awaitBacktest(data);
+  }
+
+  /// Outside DEBUG the API queues backtests on Celery and answers
+  /// 202 {task_id, status: pending}; poll the status route until done.
+  Future<Map<String, dynamic>> _awaitBacktest(dynamic first) async {
+    var data = Map<String, dynamic>.from(first as Map);
+    final taskId = data['task_id'];
+    if (taskId == null || data['status'] != 'pending') return data;
+    for (var i = 0; i < 120; i++) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      final raw = await api.get('/api/v1/backtest/$taskId/');
+      data = Map<String, dynamic>.from(raw as Map);
+      final state = data['status'];
+      if (state == 'complete') return data;
+      if (state == 'failed') throw ApiException(500, data);
+    }
+    throw ApiException(504, {'detail': 'Backtest is taking too long. Try fewer bars.'});
   }
 
   String get availableCash {

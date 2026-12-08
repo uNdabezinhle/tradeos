@@ -69,34 +69,41 @@ def dispatch_ticks():
     return {"dispatched": dispatched, "skipped_not_due": skipped}
 
 
+def _load_candles(payload: dict):
+    """Synthetic or venue candles for a backtest payload (venue falls back to synthetic)."""
+    from bots.backtest import generate_synthetic_candles
+
+    if payload.get("use_synthetic", True):
+        return generate_synthetic_candles(n=int(payload.get("bars", 500)))
+
+    import asyncio
+
+    from brokers.registry import build_adapter
+
+    adapter = build_adapter(payload.get("venue", "binance"), "shadow")
+
+    async def _fetch():
+        return await adapter.get_candles(
+            payload.get("symbol", "BTC/USDT"),
+            payload.get("interval", "1h"),
+            limit=int(payload.get("bars", 500)),
+        )
+
+    try:
+        return asyncio.run(_fetch())
+    except Exception as exc:
+        logger.warning("Venue candles failed (%s); falling back to synthetic", exc)
+        return generate_synthetic_candles(n=int(payload.get("bars", 500)))
+
+
 @shared_task
 def run_backtest_task(payload: dict) -> dict:
     """Execute backtest; always returns SIMULATED mode + disclaimer."""
     from decimal import Decimal
 
-    from bots.backtest import generate_synthetic_candles, run_backtest
+    from bots.backtest import run_backtest
 
-    if payload.get("use_synthetic", True):
-        candles = generate_synthetic_candles(n=int(payload.get("bars", 500)))
-    else:
-        import asyncio
-
-        from brokers.registry import build_adapter
-
-        adapter = build_adapter(payload.get("venue", "binance"), "shadow")
-
-        async def _fetch():
-            return await adapter.get_candles(
-                payload.get("symbol", "BTC/USDT"),
-                payload.get("interval", "1h"),
-                limit=int(payload.get("bars", 500)),
-            )
-
-        try:
-            candles = asyncio.run(_fetch())
-        except Exception as exc:
-            logger.warning("Venue candles failed (%s); falling back to synthetic", exc)
-            candles = generate_synthetic_candles(n=int(payload.get("bars", 500)))
+    candles = _load_candles(payload)
 
     stop = payload.get("stop_loss_pct")
     take = payload.get("take_profit_pct")
@@ -118,6 +125,33 @@ def run_backtest_task(payload: dict) -> dict:
         "equity_curve": result.equity_curve,
         "trades": result.trades,
     }
+
+
+@shared_task
+def run_walk_forward_task(payload: dict) -> dict:
+    """Walk-forward validation; SIMULATED mode + disclaimer."""
+    from decimal import Decimal
+
+    from bots.walkforward import run_walk_forward
+
+    stop = payload.get("stop_loss_pct")
+    take = payload.get("take_profit_pct")
+    result = run_walk_forward(
+        strategy_key=payload["strategy_key"],
+        base_params=payload.get("strategy_params") or {},
+        grid=payload.get("grid") or None,
+        candles=_load_candles(payload),
+        symbol=payload.get("symbol", "BTC/USDT"),
+        allocation=Decimal(str(payload.get("allocation", "10000"))),
+        folds=int(payload.get("folds", 4)),
+        in_sample_pct=Decimal(str(payload.get("in_sample_pct", "70"))),
+        anchored=bool(payload.get("anchored", False)),
+        objective=payload.get("objective", "total_return"),
+        max_position_pct=Decimal(str(payload.get("max_position_pct", "25"))),
+        stop_loss_pct=Decimal(str(stop)) if stop is not None else Decimal("5"),
+        take_profit_pct=Decimal(str(take)) if take is not None else None,
+    )
+    return {"status": "complete", **result}
 
 
 @shared_task

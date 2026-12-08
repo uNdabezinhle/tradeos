@@ -6,6 +6,7 @@ from bots.views import (
     backtest_grid,
     backtest_start,
     backtest_status,
+    backtest_walk_forward,
     strategies_list,
 )
 
@@ -16,6 +17,8 @@ urlpatterns = [
     path("strategies/", strategies_list, name="strategies-list"),
     path("backtest/", backtest_start, name="backtest-start"),
     path("backtest/grid/", backtest_grid, name="backtest-grid"),
+    # Must precede the <task_id> route, which would otherwise swallow it
+    path("backtest/walk-forward/", backtest_walk_forward, name="backtest-walk-forward"),
     path("backtest/<str:task_id>/", backtest_status, name="backtest-status"),
     path("", include(router.urls)),
 ]

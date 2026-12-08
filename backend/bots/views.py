@@ -341,3 +341,70 @@ def backtest_grid(request):
     except Exception as exc:
         return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     return Response(result)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def backtest_walk_forward(request):
+    """
+    Walk-forward validation: choose params in-sample, run them out-of-sample,
+    fold by fold. Sync in DEBUG/eager mode; Celery task otherwise.
+    """
+    from decimal import Decimal, InvalidOperation
+
+    from bots.strategies import get_strategy
+    from bots.tasks import run_walk_forward_task
+    from bots.walkforward import MAX_COMBINATIONS, OBJECTIVES, fold_bounds
+
+    data = request.data
+    strategy_key = data.get("strategy_key")
+    grid = data.get("grid") or {}
+    try:
+        get_strategy(strategy_key or "")
+        if not isinstance(grid, dict) or not all(
+            isinstance(v, list) and v for v in grid.values()
+        ):
+            raise ValueError("grid must map parameter names to non-empty lists")
+        folds = int(data.get("folds", 4))
+        bars = int(data.get("bars", 600))
+        if not 100 <= bars <= 5000:
+            raise ValueError("bars must be between 100 and 5000")
+        in_sample_pct = Decimal(str(data.get("in_sample_pct", "70")))
+        allocation = Decimal(str(data.get("allocation", "10000")))
+        objective = data.get("objective", "total_return")
+        if objective not in OBJECTIVES:
+            raise ValueError(f"objective must be one of {sorted(OBJECTIVES)}")
+        fold_bounds(bars, folds, in_sample_pct, bool(data.get("anchored", False)))
+    except (ValueError, TypeError, InvalidOperation) as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    payload = {
+        "strategy_key": strategy_key,
+        "strategy_params": data.get("strategy_params") or {},
+        "grid": grid,
+        "symbol": data.get("symbol", "BTC/USDT"),
+        "interval": data.get("interval", "1h"),
+        "venue": data.get("venue", "binance"),
+        "use_synthetic": bool(data.get("use_synthetic", True)),
+        "bars": bars,
+        "allocation": str(allocation),
+        "folds": folds,
+        "in_sample_pct": str(in_sample_pct),
+        "anchored": bool(data.get("anchored", False)),
+        "objective": objective,
+        "max_position_pct": str(data.get("max_position_pct", "25")),
+        "stop_loss_pct": data.get("stop_loss_pct"),
+        "take_profit_pct": data.get("take_profit_pct"),
+        "max_combinations": MAX_COMBINATIONS,
+    }
+
+    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False) or settings.DEBUG:
+        try:
+            return Response(run_walk_forward_task(payload))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    async_result = run_walk_forward_task.delay(payload)
+    return Response(
+        {"task_id": async_result.id, "status": "pending"}, status=status.HTTP_202_ACCEPTED
+    )
