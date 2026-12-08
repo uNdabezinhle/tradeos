@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../services/auth_state.dart';
 import '../theme/tokens.dart';
+import 'account_screen.dart';
 import 'seats_screen.dart';
 import 'subscription_screen.dart';
 
@@ -138,12 +139,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: ListTile(
               title: Text(user['email']?.toString() ?? ''),
               subtitle: Text(
-                'Country ${user['country'] ?? '—'} · TOTP ${totpOn ? 'on' : 'off'}',
+                'Country ${user['country'] ?? '—'}'
+                '${auth.isKeycloakSession ? ' · TRADΞOS ID' : ' · TOTP ${totpOn ? 'on' : 'off'}'}',
                 style: const TextStyle(color: TradeosColors.textMuted),
               ),
             ),
           ),
           const SizedBox(height: 16),
+          if (auth.isKeycloakSession) ...[
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.manage_accounts_outlined),
+                title: const Text('Account & security'),
+                subtitle: const Text(
+                  'Profile, password, two-factor and signed-in devices',
+                  style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const AccountScreen()),
+                ),
+              ),
+            ),
+          ] else ...[
           const Text('Two-factor authentication', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),
           const Text(
@@ -188,6 +206,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               'TOTP is enabled. Store recovery codes offline if you saved them at enrolment.',
               style: TextStyle(color: TradeosColors.profit, fontSize: 12),
             ),
+          ],
           const SizedBox(height: 24),
           const Text('Venue API keys', style: TextStyle(fontWeight: FontWeight.w700)),
           const SizedBox(height: 8),

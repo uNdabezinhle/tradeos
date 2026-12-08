@@ -42,6 +42,10 @@ class ApiClient {
   String? accessToken;
   String? refreshToken;
 
+  /// Set when signed in with Keycloak: refreshes against the identity
+  /// provider instead of the legacy `/auth/refresh/` endpoint.
+  Future<bool> Function()? refreshOverride;
+
   Uri _uri(String path) {
     final p = path.startsWith('/') ? path : '/$path';
     return Uri.parse('$baseUrl$p');
@@ -117,6 +121,14 @@ class ApiClient {
     if (refreshToken == null) return false;
     if (_refreshing) return false;
     _refreshing = true;
+    final override = refreshOverride;
+    if (override != null) {
+      try {
+        return await override();
+      } finally {
+        _refreshing = false;
+      }
+    }
     try {
       final res = await _client.post(
         _uri('/api/v1/auth/refresh/'),
