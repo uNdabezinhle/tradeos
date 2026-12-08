@@ -48,6 +48,32 @@ jobs:
         run: pip-audit -r requirements.txt || true
         # Soft-fail until baseline is clean; flip to hard-fail when green.
 
+  simple-bot:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/simple-bot
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: examples/simple-bot/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Ruff
+        run: ruff check .
+
+      - name: Tests
+        run: pytest -q
+
   flutter:
     runs-on: ubuntu-latest
     defaults:

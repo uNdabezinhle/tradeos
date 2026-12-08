@@ -1,0 +1,23 @@
+# Paper-trading bot. Change symbols/strategy in "command".
+#   docker compose up -d --build
+#   docker compose logs -f
+services:
+  bot:
+    build: .
+    container_name: simplebot
+    env_file: .env
+    restart: unless-stopped
+    command:
+      - trade
+      - --symbols
+      - AAPL
+      - MSFT
+      - GOOGL
+      - --strategy
+      - SMA
+      - --schedule-time
+      - "09:35"
+    volumes:
+      - ./logs:/app/logs
+      - ./models:/app/models
+    mem_limit: 1g
