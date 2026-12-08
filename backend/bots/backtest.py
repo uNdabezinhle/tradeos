@@ -82,9 +82,14 @@ def run_backtest(
     take_profit_pct: Decimal | None = None,
     max_drawdown_pct: Decimal = Decimal("20"),
     fee_rate: Decimal = Decimal("0.001"),
+    trade_start: int = 0,
 ) -> BacktestResult:
+    """Simulate ``candles``. Bars before ``trade_start`` are history only: the
+    strategy sees them (indicator warm-up) but nothing trades or is measured."""
     if len(candles) < 5:
         raise ValueError("Need at least 5 candles for a backtest")
+    if not 0 <= trade_start < len(candles) - 1:
+        raise ValueError("trade_start must leave at least 2 bars to trade")
 
     strategy = get_strategy(strategy_key)
     params = strategy.validate_params(strategy_params or {})
@@ -104,7 +109,7 @@ def run_backtest(
 
     strat_all = _to_strategy_candles(candles)
 
-    for i in range(len(candles)):
+    for i in range(trade_start, len(candles)):
         window = strat_all[: i + 1]
         c = candles[i]
         mark = c.close
@@ -129,7 +134,9 @@ def run_backtest(
         signal: Signal = strategy.evaluate(window, params)
         decision = risk.evaluate(ctx, signal)
 
-        if decision.allowed and decision.intent == Intent.ENTER_LONG and qty == 0:
+        # Adds to an open position are allowed, exactly like the shadow engine:
+        # RiskManager caps total deployment via max_position_pct headroom.
+        if decision.allowed and decision.intent == Intent.ENTER_LONG:
             notional = allocation * decision.size_pct
             if notional > 0 and mark > 0:
                 order_qty = notional / mark
@@ -137,8 +144,9 @@ def run_backtest(
                 cost = order_qty * fill_price + fee
                 if cost <= cash:
                     cash -= cost
-                    qty = order_qty
-                    avg_entry = fill_price
+                    new_qty = qty + order_qty
+                    avg_entry = (avg_entry * qty + fill_price * order_qty) / new_qty
+                    qty = new_qty
                     fees_paid += fee
                     equity = cash + qty * mark
                     trade_rows.append(
