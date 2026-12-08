@@ -52,9 +52,19 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _keycloak({bool register = false}) async {
+    setState(() => _busy = true);
+    try {
+      await context.read<AuthState>().loginWithKeycloak(register: register);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthState>();
+    final showLegacy = auth.legacyAuthEnabled;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -84,63 +94,98 @@ class _LoginScreenState extends State<LoginScreen> {
                     style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
                   ),
                   const SizedBox(height: 32),
-                  if (_register)
+                  if (auth.keycloakEnabled) ...[
+                    ElevatedButton.icon(
+                      onPressed: _busy ? null : () => _keycloak(),
+                      icon: const Icon(Icons.verified_user_outlined),
+                      label: const Text('Sign in with TRADΞOS ID'),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: _busy ? null : () => _keycloak(register: true),
+                      child: const Text('Create a TRADΞOS ID'),
+                    ),
+                    if (!showLegacy && auth.error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(auth.error!, style: const TextStyle(color: TradeosColors.loss)),
+                    ],
+                    if (showLegacy) ...[
+                      const SizedBox(height: 24),
+                      const Row(
+                        children: [
+                          Expanded(child: Divider()),
+                          Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 8),
+                            child: Text(
+                              'or existing email login',
+                              style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+                            ),
+                          ),
+                          Expanded(child: Divider()),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                  ],
+                  if (showLegacy && _register)
                     TextField(
                       controller: _name,
                       decoration: const InputDecoration(labelText: 'Full name'),
                     ),
-                  if (_register) const SizedBox(height: 12),
-                  TextField(
-                    controller: _email,
-                    keyboardType: TextInputType.emailAddress,
-                    autocorrect: false,
-                    decoration: const InputDecoration(labelText: 'Email'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _password,
-                    obscureText: true,
-                    decoration: const InputDecoration(labelText: 'Password'),
-                  ),
-                  if (auth.needsTotp) ...[
+                  if (showLegacy && _register) const SizedBox(height: 12),
+                  if (showLegacy) ...[
+                    TextField(
+                      controller: _email,
+                      keyboardType: TextInputType.emailAddress,
+                      autocorrect: false,
+                      decoration: const InputDecoration(labelText: 'Email'),
+                    ),
                     const SizedBox(height: 12),
                     TextField(
-                      controller: _totp,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Authenticator code',
-                        helperText: 'Enter the 6-digit code from your app',
+                      controller: _password,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'Password'),
+                    ),
+                    if (auth.needsTotp) ...[
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _totp,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Authenticator code',
+                          helperText: 'Enter the 6-digit code from your app',
+                        ),
+                      ),
+                    ],
+                    if (auth.error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(auth.error!, style: const TextStyle(color: TradeosColors.loss)),
+                    ],
+                    const SizedBox(height: 24),
+                    ElevatedButton(
+                      onPressed: _busy ? null : _submit,
+                      child: _busy
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(_register ? 'Create account' : 'Sign in'),
+                    ),
+                    TextButton(
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() {
+                                _register = !_register;
+                                auth.needsTotp = false;
+                                auth.error = null;
+                              }),
+                      child: Text(
+                        _register ? 'Already have an account? Sign in' : 'New here? Register',
+                        style: const TextStyle(color: TradeosColors.textMuted),
                       ),
                     ),
                   ],
-                  if (auth.error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(auth.error!, style: const TextStyle(color: TradeosColors.loss)),
-                  ],
-                  const SizedBox(height: 24),
-                  ElevatedButton(
-                    onPressed: _busy ? null : _submit,
-                    child: _busy
-                        ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : Text(_register ? 'Create account' : 'Sign in'),
-                  ),
-                  TextButton(
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() {
-                              _register = !_register;
-                              auth.needsTotp = false;
-                              auth.error = null;
-                            }),
-                    child: Text(
-                      _register ? 'Already have an account? Sign in' : 'New here? Register',
-                      style: const TextStyle(color: TradeosColors.textMuted),
-                    ),
-                  ),
                 ],
               ),
             ),

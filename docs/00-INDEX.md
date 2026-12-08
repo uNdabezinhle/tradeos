@@ -25,6 +25,7 @@ past its cadence is a defect, not a document.
 | 14 | [Phase 2](14-PHASE-2.md) | Live trading, billing, flags, go-live checklist | Eng lead | Per release |
 | — | [`../legal/`](../legal/) | Privacy, Terms, live risk disclosure drafts | Compliance | Per counsel |
 | 15 | [Partner demo & staging](15-PARTNER-DEMO-AND-STAGING.md) | Demo stack, smoke scripts, Paystack sandbox | Eng lead | Per release |
+| 16 | [Keycloak](16-KEYCLOAK.md) | TRADΞOS ID sign-in, account management, migration | Eng lead | Per release |
 
 ## Reading order
 

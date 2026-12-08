@@ -135,9 +135,36 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # ---------------------------------------------------------------------------
 # DRF / JWT
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Keycloak (OIDC). Runs side by side with the legacy Django JWT login while
+# users migrate; set LEGACY_AUTH_ENABLED=False to switch the old login off.
+# ---------------------------------------------------------------------------
+def _env_bool(name: str, default: bool) -> bool:
+    return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
+
+
+KEYCLOAK_ENABLED = _env_bool("KEYCLOAK_ENABLED", False)
+LEGACY_AUTH_ENABLED = _env_bool("LEGACY_AUTH_ENABLED", True)
+# Internal URL the API uses for JWKS + Admin API (e.g. http://keycloak:8080)
+KEYCLOAK_SERVER_URL = os.environ.get("KEYCLOAK_SERVER_URL", "http://localhost:8180").rstrip("/")
+# Public URL browsers use; tokens carry iss = <public>/realms/<realm>
+KEYCLOAK_PUBLIC_URL = os.environ.get("KEYCLOAK_PUBLIC_URL", KEYCLOAK_SERVER_URL).rstrip("/")
+KEYCLOAK_REALM = os.environ.get("KEYCLOAK_REALM", "tradeos")
+KEYCLOAK_AUDIENCE = os.environ.get("KEYCLOAK_AUDIENCE", "tradeos-api")
+KEYCLOAK_APP_CLIENT_ID = os.environ.get("KEYCLOAK_APP_CLIENT_ID", "tradeos-app")
+KEYCLOAK_ADMIN_CLIENT_ID = os.environ.get("KEYCLOAK_ADMIN_CLIENT_ID", "tradeos-backend")
+KEYCLOAK_ADMIN_CLIENT_SECRET = os.environ.get("KEYCLOAK_ADMIN_CLIENT_SECRET", "")
+KEYCLOAK_TIMEOUT_SECONDS = float(os.environ.get("KEYCLOAK_TIMEOUT_SECONDS", "5"))
+
+if not (KEYCLOAK_ENABLED or LEGACY_AUTH_ENABLED):
+    sys.stderr.write("FATAL: enable KEYCLOAK_ENABLED or LEGACY_AUTH_ENABLED.\n")
+    sys.exit(1)
+
 REST_FRAMEWORK = {
+    # Both are always installed; each checks its flag per request.
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "accounts.keycloak.KeycloakAuthentication",
+        "accounts.keycloak.LegacyJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_THROTTLE_CLASSES": [
@@ -147,6 +174,8 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {
         "anon": "20/min",
         "user": "240/min",
+        # Password re-checks / changes against Keycloak (per user)
+        "account_sensitive": "10/min",
     },
     "EXCEPTION_HANDLER": "config.exceptions.tradeos_exception_handler",
 }
