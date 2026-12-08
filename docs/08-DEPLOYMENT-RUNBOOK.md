@@ -37,6 +37,12 @@ flutter run --dart-define=TRADEOS_API=http://10.0.2.2:8000
 `10.0.2.2` is how the Android emulator reaches the host. Use your LAN IP for a
 physical device.
 
+### Single-host staging on EC2
+
+For design-partner demos on one small instance, see
+[`deploy/ec2/README.md`](../deploy/ec2/README.md). It runs the staging
+profile with live trading off and the API bound to localhost.
+
 ## Release procedure
 
 **Pre-flight**

@@ -28,6 +28,13 @@ Start at [`docs/00-INDEX.md`](docs/00-INDEX.md).
 | Realtime | Django Channels (thin change notifications) |
 | Data | PostgreSQL double-entry ledger |
 
+## Also in this repo
+
+| Path | What |
+|---|---|
+| [`deploy/ec2/`](deploy/ec2/README.md) | One-command staging deploy of the full stack on a small EC2 instance (live trading off) |
+| [`examples/simple-bot/`](examples/simple-bot/README.md) | Standalone, educational Python bot (backtester + Alpaca paper trading). Not part of the platform |
+
 ## Design partners
 
 See [`docs/13-DESIGN-PARTNER-GUIDE.md`](docs/13-DESIGN-PARTNER-GUIDE.md) for the 15-minute shadow-only path.
