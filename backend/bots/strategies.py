@@ -177,9 +177,124 @@ class RsiMeanReversionStrategy(Strategy):
         return Decimal("100") - (Decimal("100") / (Decimal("1") + rs))
 
 
+class DonchianBreakoutStrategy(Strategy):
+    """Trend following: buy a breakout above the prior N-bar high, exit below the
+    prior M-bar low. Channels exclude the current bar so a bar can't break itself."""
+
+    key = "donchian_breakout"
+    display_name = "Donchian Breakout"
+    param_schema = {
+        "entry_period": {"type": "int", "default": 20, "min": 2, "max": 400},
+        "exit_period": {"type": "int", "default": 10, "min": 2, "max": 400},
+    }
+
+    def evaluate(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        params = self.validate_params(params)
+        entry_p = params["entry_period"]
+        exit_p = params["exit_period"]
+        need = max(entry_p, exit_p) + 1
+        if len(candles) < need:
+            return Signal(Intent.HOLD, reason="Warmup — insufficient candles")
+
+        prior = candles[:-1]
+        upper = max(c.high for c in prior[-entry_p:])
+        lower = min(c.low for c in prior[-exit_p:])
+        close = candles[-1].close
+        if close > upper:
+            return Signal(
+                Intent.ENTER_LONG,
+                confidence=Decimal("1"),
+                reason=f"Close {close} broke above {entry_p}-bar high {upper}",
+            )
+        if close < lower:
+            return Signal(
+                Intent.EXIT_LONG,
+                confidence=Decimal("1"),
+                reason=f"Close {close} broke below {exit_p}-bar low {lower}",
+            )
+        return Signal(Intent.HOLD, reason=f"Inside channel [{lower}, {upper}]")
+
+
+class BollingerMeanReversionStrategy(Strategy):
+    """Mean reversion: buy a close below the lower band, exit once price is back
+    at the middle band (the moving average)."""
+
+    key = "bollinger_mean_reversion"
+    display_name = "Bollinger Mean Reversion"
+    param_schema = {
+        "period": {"type": "int", "default": 20, "min": 5, "max": 400},
+        "num_std": {"type": "float", "default": 2.0, "min": 0.5, "max": 5.0},
+    }
+
+    def evaluate(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        params = self.validate_params(params)
+        period = params["period"]
+        k = Decimal(str(params["num_std"]))
+        closes = [c.close for c in candles]
+        if len(closes) < period:
+            return Signal(Intent.HOLD, reason="Warmup — insufficient candles")
+
+        window = closes[-period:]
+        mid = sum(window, Decimal("0")) / Decimal(period)
+        var = sum(((x - mid) ** 2 for x in window), Decimal("0")) / Decimal(period)
+        std = var.sqrt() if var > 0 else Decimal("0")
+        lower = mid - k * std
+        close = closes[-1]
+        if std > 0 and close < lower:
+            return Signal(
+                Intent.ENTER_LONG,
+                confidence=Decimal("1"),
+                reason=f"Close {close} below lower band {lower:.4f} ({params['num_std']}σ)",
+            )
+        if close >= mid:
+            return Signal(
+                Intent.EXIT_LONG,
+                confidence=Decimal("1"),
+                reason=f"Close {close} back at/above middle band {mid:.4f}",
+            )
+        return Signal(Intent.HOLD, reason=f"Between lower band {lower:.4f} and mid {mid:.4f}")
+
+
+class DcaAccumulateStrategy(Strategy):
+    """Dollar-cost averaging: buy a slice every N candles, never sell on signal.
+
+    Each buy deploys ``tranche_pct`` % of the *remaining* position cap (risk
+    sizing scales by confidence), so slices shrink as the cap fills. Stop-loss,
+    take-profit and the drawdown limit still apply. The schedule is derived from
+    candle timestamps, so backtest and shadow buy on the same candles."""
+
+    key = "dca_accumulate"
+    display_name = "DCA Accumulate"
+    param_schema = {
+        "every_n_bars": {"type": "int", "default": 24, "min": 1, "max": 1000},
+        "tranche_pct": {"type": "float", "default": 10.0, "min": 1.0, "max": 100.0},
+    }
+
+    def evaluate(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        params = self.validate_params(params)
+        if len(candles) < 2:
+            return Signal(Intent.HOLD, reason="Warmup — insufficient candles")
+        step = candles[-1].ts - candles[-2].ts
+        if step <= 0:
+            return Signal(Intent.HOLD, reason="Cannot infer candle interval")
+        every = params["every_n_bars"]
+        bar_no = candles[-1].ts // step
+        if bar_no % every != 0:
+            return Signal(Intent.HOLD, reason=f"DCA: next buy in {every - bar_no % every} bar(s)")
+        conf = Decimal(str(params["tranche_pct"])) / Decimal("100")
+        return Signal(
+            Intent.ENTER_LONG,
+            confidence=conf,
+            reason=f"DCA buy: {params['tranche_pct']}% of remaining cap (every {every} bars)",
+        )
+
+
 STRATEGY_REGISTRY: dict[str, Strategy] = {
     SmaCrossoverStrategy.key: SmaCrossoverStrategy(),
     RsiMeanReversionStrategy.key: RsiMeanReversionStrategy(),
+    DonchianBreakoutStrategy.key: DonchianBreakoutStrategy(),
+    BollingerMeanReversionStrategy.key: BollingerMeanReversionStrategy(),
+    DcaAccumulateStrategy.key: DcaAccumulateStrategy(),
 }
 
 

@@ -129,7 +129,9 @@ def run_backtest(
         signal: Signal = strategy.evaluate(window, params)
         decision = risk.evaluate(ctx, signal)
 
-        if decision.allowed and decision.intent == Intent.ENTER_LONG and qty == 0:
+        # Adds to an open position are allowed, exactly like the shadow engine:
+        # RiskManager caps total deployment via max_position_pct headroom.
+        if decision.allowed and decision.intent == Intent.ENTER_LONG:
             notional = allocation * decision.size_pct
             if notional > 0 and mark > 0:
                 order_qty = notional / mark
@@ -137,8 +139,9 @@ def run_backtest(
                 cost = order_qty * fill_price + fee
                 if cost <= cash:
                     cash -= cost
-                    qty = order_qty
-                    avg_entry = fill_price
+                    new_qty = qty + order_qty
+                    avg_entry = (avg_entry * qty + fill_price * order_qty) / new_qty
+                    qty = new_qty
                     fees_paid += fee
                     equity = cash + qty * mark
                     trade_rows.append(
