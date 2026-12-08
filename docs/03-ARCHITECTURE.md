@@ -159,6 +159,11 @@ client refetches over REST.
 **Consequences:** Slightly more requests, one source of truth. The socket can
 drop without the app becoming wrong — only less fresh.
 
+**Amendment (live view):** tick frames now also carry the mark price, the
+decision and any fill, and a client may subscribe to one of its bots for a
+snapshot plus streaming public quotes. These are display data for charts; the
+bot's state of record (position, trades, equity) is still read over REST.
+
 ### ADR-008 — Flutter for all three platforms
 
 **Status:** Accepted

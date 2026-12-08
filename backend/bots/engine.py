@@ -206,6 +206,8 @@ def run_tick_sync(bot_id) -> dict[str, Any]:
         "allowed": decision.allowed,
         "reason": decision.reason,
         "equity": str(equity),
+        "mark": str(mark),
+        "candle_ts": candle_ts,
     }
 
     if not decision.allowed:
@@ -306,15 +308,20 @@ def _publish_tick(bot: Bot, result: dict[str, Any]) -> None:
         layer = get_channel_layer()
         if layer is None:
             return
-        async_to_sync(layer.group_send)(
-            f"user_{bot.owner_id}",
-            {
-                "type": "bot.tick",
-                "bot_id": str(bot.id),
-                "equity": result.get("equity"),
-                "intent": result.get("intent"),
-            },
-        )
+        frame = {
+            "type": "bot.tick",
+            "bot_id": str(bot.id),
+            "ts": int(timezone.now().timestamp()),
+            "equity": result.get("equity"),
+            "mark": result.get("mark"),
+            "intent": result.get("intent"),
+            "allowed": result.get("allowed"),
+            "reason": (result.get("reason") or "")[:200],
+            "candle_ts": result.get("candle_ts"),
+        }
+        if result.get("fill"):
+            frame["fill"] = result["fill"]
+        async_to_sync(layer.group_send)(f"user_{bot.owner_id}", frame)
     except Exception:
         logger.debug("WS publish skipped", exc_info=True)
 
