@@ -52,6 +52,32 @@ def _equity(bot: Bot, pos: Position, mark: Decimal) -> Decimal:
     return bot.allocation + unrealised + pos.realised_pnl
 
 
+# Seconds per candle; kept here (not imported from tasks) to avoid a cycle.
+CANDLE_SECONDS = {
+    "1m": 60,
+    "5m": 300,
+    "15m": 900,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+}
+
+
+def closed_candles(candles: list, interval: str, now_ts: int) -> list:
+    """Drop a trailing candle that hasn't closed yet.
+
+    Venues such as Binance return the current, still-forming bar last. Its
+    close moves until the period ends, so a strategy evaluated on it can fire a
+    signal that disappears by the close, and that no backtest (which only sees
+    closed bars) would ever take. Evaluating on closed bars only keeps shadow
+    and backtest on the same data.
+    """
+    step = CANDLE_SECONDS.get(interval, 3600)
+    if candles and candles[-1].ts + step > now_ts:
+        return candles[:-1]
+    return candles
+
+
 def _await(coro):
     """Run a single coroutine from sync code."""
     return asyncio.run(coro)
@@ -141,6 +167,7 @@ def run_tick_sync(bot_id) -> dict[str, Any]:
         bot.save(update_fields=["last_error", "status", "updated_at"])
         return {"ok": False, "error": str(exc), "retryable": exc.retryable}
 
+    candles = closed_candles(candles, bot.interval, int(timezone.now().timestamp()))
     if not candles:
         return {"ok": False, "error": "no_candles"}
 
