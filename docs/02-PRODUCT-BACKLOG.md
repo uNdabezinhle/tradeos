@@ -195,6 +195,13 @@ simulated so it is never mistaken for a forecast.*
 - Every result carries a SIMULATED label in API and UI (FR-074)
 - No language implying expected future performance
 
+**E6-05** · 5 pts · *As a trader, I want to know whether parameters chosen on
+past data still work on data they never saw.*
+- Walk-forward: rolling or anchored folds; params chosen in-sample (optional
+  grid), run blind out-of-sample (`POST /api/v1/backtest/walk-forward/`)
+- In-sample vs out-of-sample shown side by side, with a plain-language verdict
+- Out-of-sample windows warm up on prior candles but never trade them
+
 ---
 
 ## E7 — Client app

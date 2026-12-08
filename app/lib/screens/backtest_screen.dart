@@ -30,8 +30,10 @@ class _BacktestScreenState extends State<BacktestScreen> {
   String strategyKey = 'sma_crossover';
   bool busy = false;
   bool gridMode = false;
+  bool walkMode = false;
   Map<String, dynamic>? result;
   Map<String, dynamic>? gridResult;
+  Map<String, dynamic>? walkResult;
   String? error;
 
   @override
@@ -67,9 +69,26 @@ class _BacktestScreenState extends State<BacktestScreen> {
       error = null;
       result = null;
       gridResult = null;
+      walkResult = null;
     });
     try {
-      if (gridMode && strategyKey == 'sma_crossover') {
+      if (walkMode) {
+        final data = await context.read<PortfolioState>().runWalkForward({
+          'strategy_key': strategyKey,
+          'strategy_params': _paramsFor(strategyKey),
+          if (strategyKey == 'sma_crossover')
+            'grid': {
+              'fast_period': [5, 10, 20],
+              'slow_period': [30, 50],
+            },
+          'allocation': '10000',
+          'use_synthetic': true,
+          'bars': 600,
+          'folds': 4,
+          'in_sample_pct': 70,
+        });
+        setState(() => walkResult = data);
+      } else if (gridMode && strategyKey == 'sma_crossover') {
         final data = await context.read<PortfolioState>().runBacktestGrid({
           'strategy_key': strategyKey,
           'grid': {
@@ -150,8 +169,28 @@ class _BacktestScreenState extends State<BacktestScreen> {
                 ? null
                 : (v) => setState(() {
                       gridMode = v;
+                      if (v) walkMode = false;
                       result = null;
                       gridResult = null;
+                      walkResult = null;
+                    }),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Walk-forward validation', style: TextStyle(fontSize: 14)),
+            subtitle: const Text(
+              'Picks parameters on earlier data, then tests them on later data they never saw.',
+              style: TextStyle(fontSize: 11, color: TradeosColors.textMuted),
+            ),
+            value: walkMode,
+            onChanged: busy
+                ? null
+                : (v) => setState(() {
+                      walkMode = v;
+                      if (v) gridMode = false;
+                      result = null;
+                      gridResult = null;
+                      walkResult = null;
                     }),
           ),
           const SizedBox(height: 8),
@@ -163,7 +202,11 @@ class _BacktestScreenState extends State<BacktestScreen> {
                     height: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : Text(gridMode ? 'Run parameter grid' : 'Run simulated backtest'),
+                : Text(walkMode
+                    ? 'Run walk-forward'
+                    : gridMode
+                        ? 'Run parameter grid'
+                        : 'Run simulated backtest'),
           ),
           if (error != null) ...[
             const SizedBox(height: 12),
@@ -194,6 +237,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
               );
             }),
           ],
+          if (walkResult != null) ..._walkForwardView(walkResult!),
           if (result != null) ...[
             const SizedBox(height: 20),
             Row(
@@ -264,6 +308,108 @@ class _BacktestScreenState extends State<BacktestScreen> {
         ],
       ),
     );
+  }
+
+  List<Widget> _walkForwardView(Map<String, dynamic> data) {
+    final summary = Map<String, dynamic>.from(data['summary'] as Map? ?? {});
+    final folds = ((data['folds'] as List?) ?? [])
+        .map((f) => Map<String, dynamic>.from(f as Map))
+        .toList();
+    double pct(dynamic v) => double.tryParse('${v ?? 0}') ?? 0;
+    final verdict = summary['verdict']?.toString() ?? '';
+    final verdictColor = switch (verdict) {
+      'pass' => TradeosColors.profit,
+      'warn' => TradeosColors.warning,
+      _ => TradeosColors.loss,
+    };
+    final efficiency = summary['walk_forward_efficiency'];
+
+    Widget sideBySide(String label, dynamic value) => Expanded(
+          child: Column(
+            children: [
+              Text(label, style: const TextStyle(color: TradeosColors.textMuted, fontSize: 12)),
+              const SizedBox(height: 4),
+              PnlText(pct(value), suffix: '%', style: const TextStyle(fontSize: 20)),
+            ],
+          ),
+        );
+
+    return [
+      const SizedBox(height: 20),
+      Row(
+        children: [
+          ModeBadge((data['mode'] ?? 'SIMULATED').toString()),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              data['overfitting_warning']?.toString() ?? '',
+              style: const TextStyle(color: TradeosColors.warning, fontSize: 11),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Average return per fold', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  sideBySide('In-sample', summary['in_sample_mean_return_pct']),
+                  const Icon(Icons.arrow_forward, color: TradeosColors.textMuted),
+                  sideBySide('Out-of-sample', summary['out_of_sample_mean_return_pct']),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _row('Out-of-sample compounded', '${summary['out_of_sample_compounded_return_pct']}%'),
+              _row('Profitable out-of-sample folds',
+                  '${summary['out_of_sample_positive_folds']} / ${folds.length}'),
+              _row('Walk-forward efficiency', efficiency == null ? 'n/a' : '$efficiency'),
+              _row('Different parameter sets chosen', '${summary['distinct_param_sets']}'),
+              const SizedBox(height: 12),
+              Text(
+                summary['verdict_text']?.toString() ?? '',
+                style: TextStyle(color: verdictColor, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 12),
+      for (final f in folds)
+        Card(
+          child: ListTile(
+            title: Text('Fold ${f['fold']}', style: const TextStyle(fontSize: 14)),
+            subtitle: Text(
+              '${f['params']}',
+              style: const TextStyle(fontSize: 11, color: TradeosColors.textMuted),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PnlText(
+                  pct((f['in_sample'] as Map)['metrics']['total_return_pct']),
+                  suffix: '%',
+                  style: const TextStyle(fontSize: 13),
+                ),
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 6),
+                  child: Icon(Icons.arrow_forward, size: 14, color: TradeosColors.textMuted),
+                ),
+                PnlText(
+                  pct((f['out_of_sample'] as Map)['metrics']['total_return_pct']),
+                  suffix: '%',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+        ),
+    ];
   }
 
   Widget _row(String k, String v) {
