@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/mode_badge.dart';
+import 'bot_live_screen.dart';
 
 class BotDetailScreen extends StatefulWidget {
   const BotDetailScreen({super.key, required this.botId, this.initial});
@@ -141,6 +142,14 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
     }
   }
 
+  void _openLive(Map<String, dynamic> b) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => BotLiveScreen(botId: widget.botId, title: b['name']?.toString()),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final b = bot ?? {};
@@ -152,6 +161,11 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
       appBar: AppBar(
         title: Text(b['name']?.toString() ?? 'Bot'),
         actions: [
+          IconButton(
+            tooltip: 'Live view',
+            icon: const Icon(Icons.sensors),
+            onPressed: () => _openLive(b),
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: Center(child: ModeBadge(mode)),
@@ -198,6 +212,14 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                       ),
                     ),
                   ),
+                  if (status == 'running') ...[
+                    const SizedBox(height: 8),
+                    FilledButton.icon(
+                      onPressed: () => _openLive(b),
+                      icon: const Icon(Icons.sensors),
+                      label: const Text('Live view'),
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   Wrap(
                     spacing: 8,
@@ -208,6 +230,8 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                           try {
                             await context.read<PortfolioState>().startBot(widget.botId);
                             await _load();
+                            // Watch it work: open the live view straight after starting
+                            if (mounted) _openLive(bot ?? b);
                           } catch (e) {
                             setState(() => error = e.toString());
                           }

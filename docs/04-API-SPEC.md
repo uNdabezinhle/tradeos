@@ -156,13 +156,30 @@ access token lifetime, and query strings must be scrubbed in production logging.
 
 Server frames:
 ```json
-{"type":"connected"}
-{"type":"bot.tick","bot_id":"...","equity":"11240.18","intent":"enter_long"}
+{"type":"connected","authenticated":true}
+{"type":"bot.tick","bot_id":"...","ts":1765230000,"equity":"11240.18","mark":"64210.5",
+ "intent":"enter_long","allowed":true,"reason":"Fast SMA(10) crossed above slow SMA(30)",
+ "candle_ts":1765227600,"fill":{"side":"buy","price":"64223.1","quantity":"0.0175"}}
 ```
+`fill` is present only when an order was placed on that tick.
 
-Frames are deliberately thin. The client refetches over REST; the socket is a
-change notification, not a state channel (ADR-007). Client sends only `ping`;
-all mutations go through the authenticated REST API.
+**Live view (per bot, opt-in).** Client frames:
+`{"type":"subscribe","bot_id":"..."}` / `{"type":"unsubscribe","bot_id":"..."}`
+(own bots only; at most 3 per connection; re-send after reconnecting). Server:
+
+```json
+{"type":"bot.snapshot","bot_id":"...","status":"running","interval":"1h",
+ "next_tick_at":"...","position":{...},"candles":[{"t":..,"o":..,"h":..,"l":..,"c":..}],
+ "equity":[{"t":"...","equity":"...","mark":"..."}],"trades":[{"t":"...","side":"buy",...}]}
+{"type":"market.quote","bot_id":"...","symbol":"BTC/USDT","bid":"..","ask":"..","mid":"..","ts":..}
+{"type":"error","bot_id":"...","code":"not_found|too_many_subscriptions|unauthenticated|quote_unavailable","detail":"..."}
+```
+Quotes come every ~3 s from the venue's public market data (cached ~2 s so
+viewers share one upstream call); candles are closed bars only.
+
+Bot state of record is still REST (ADR-007): the live view is display-only
+market data plus tick notifications. Clients send only `ping`, `subscribe`
+and `unsubscribe`; all mutations go through the authenticated REST API.
 
 ## Status codes
 
