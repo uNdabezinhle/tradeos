@@ -144,6 +144,55 @@ class BotViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
+    @action(detail=True, methods=["get"])
+    def analytics(self, request, pk=None):
+        """Dashboard metrics for one bot (?range=24h|7d|30d|90d|all)."""
+        from bots.analytics import bot_analytics
+
+        bot = self.get_object()
+        try:
+            return Response(bot_analytics(bot, request.query_params.get("range", "30d")))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=["get"])
+    def compare(self, request):
+        """All of the user's bots side by side, plus tier usage."""
+        from bots.analytics import compare_bots
+
+        try:
+            return Response(compare_bots(request.user, request.query_params.get("range", "30d")))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=True, methods=["post"])
+    def duplicate(self, request, pk=None):
+        """New draft bot with the same configuration (always shadow, zero allocation).
+
+        Optional body overrides: name, symbol, interval, strategy_params.
+        """
+        source = self.get_object()
+        data = {
+            "name": request.data.get("name") or f"{source.name} (copy)"[:128],
+            "venue": source.venue,
+            "symbol": request.data.get("symbol") or source.symbol,
+            "interval": request.data.get("interval") or source.interval,
+            "strategy_key": source.strategy_key,
+            "strategy_params": request.data.get("strategy_params") or source.strategy_params,
+            "max_position_pct": source.max_position_pct,
+            "stop_loss_pct": source.stop_loss_pct,
+            "take_profit_pct": source.take_profit_pct,
+            "max_daily_loss_pct": source.max_daily_loss_pct,
+            "max_drawdown_pct": source.max_drawdown_pct,
+            # A copy never inherits live mode
+            "execution_mode": Bot.ExecutionMode.SHADOW,
+        }
+        ser = BotSerializer(data=data, context={"request": request})
+        ser.is_valid(raise_exception=True)
+        bot = ser.save()
+        self._audit(bot, "bot.duplicated", {"source_bot_id": str(source.id)})
+        return Response(BotSerializer(bot, context={"request": request}).data, status=201)
+
     @action(detail=True, methods=["get"], url_path="risk-rejections")
     def risk_rejections(self, request, pk=None):
         bot = self.get_object()

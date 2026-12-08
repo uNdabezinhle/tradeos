@@ -109,6 +109,33 @@ explained is a defect.
 
 ### `GET /bots/{id}/equity/` — up to 500 snapshots, oldest first
 
+### `GET /bots/{id}/analytics/?range=30d` — per-bot dashboard
+
+`range`: `24h` · `7d` · `30d` (default) · `90d` · `all`. Built from equity
+snapshots, trades and risk rejections; `simulated: true` for shadow bots.
+
+| Block | Contents |
+|---|---|
+| `summary` | equity, period and since-start return/P&L, realised/unrealised, fees, buy-and-hold over the same window, peak, current and max drawdown, annualised volatility, Sharpe, Sortino |
+| `position` | quantity, average entry, mark, exposure, capital deployed vs the position cap, SL/TP, drawdown limit, open round trip |
+| `trades` | closed round trips (flat→flat, adds and scale-outs grouped, fees included): win rate, profit factor, avg win/loss, best/worst, expectancy, avg holding time, fills, turnover, 10 most recent round trips |
+| `activity` | ticks, last tick, risk rejections and top reasons (numbers stripped so similar reasons group), last error |
+| `equity_curve` | ≤300 points `{t, equity, drawdown_pct}` |
+| `daily_pnl` | last 90 UTC days `{date, pnl}` |
+
+### `GET /bots/compare/?range=30d` — all bots side by side
+
+One row per bot (return, P&L, max drawdown, Sharpe, closed trades, win rate,
+30-point `sparkline`) plus `limits` (tier, active shadow/live bots used vs
+allowed).
+
+### `POST /bots/{id}/duplicate/` — copy a bot's configuration
+
+Creates a **draft shadow** bot with zero allocation and the same strategy,
+params and risk settings (live mode is never copied). Optional body:
+`name`, `symbol`, `interval`, `strategy_params`. Tier limits and param
+validation apply → `201` bot object or `400`.
+
 ## Strategies
 
 ### `GET /strategies/`
