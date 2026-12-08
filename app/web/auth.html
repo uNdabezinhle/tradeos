@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>TRADΞOS — signing in…</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>body{font-family:system-ui,sans-serif;background:#0b0f14;color:#cbd5e1;display:grid;place-items:center;height:100vh;margin:0}</style>
+</head>
+<body>
+  <p>Sign-in complete. You can close this window.</p>
+  <script>
+    // Hands the Keycloak redirect back to the Flutter app (flutter_web_auth_2).
+    (function () {
+      var message = { 'flutter-web-auth-2': window.location.href };
+      if (window.opener) {
+        window.opener.postMessage(message, window.location.origin);
+        window.close();
+      } else if (window.parent && window.parent !== window) {
+        window.parent.postMessage(message, window.location.origin);
+      } else {
+        localStorage.setItem('flutter-web-auth-2', window.location.href);
+        window.close();
+      }
+    })();
+  </script>
+</body>
+</html>

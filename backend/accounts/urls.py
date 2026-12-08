@@ -1,12 +1,13 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView
 
 from accounts.views import (
     AccountDeleteView,
+    AuthConfigView,
     CredentialHealthView,
     CredentialListCreateView,
     DataExportView,
     EnableLiveTradingView,
+    LegacyTokenRefreshView,
     LoginView,
     MeView,
     RegisterView,
@@ -17,7 +18,8 @@ from accounts.views import (
 urlpatterns = [
     path("register/", RegisterView.as_view(), name="auth-register"),
     path("login/", LoginView.as_view(), name="auth-login"),
-    path("refresh/", TokenRefreshView.as_view(), name="auth-refresh"),
+    path("refresh/", LegacyTokenRefreshView.as_view(), name="auth-refresh"),
+    path("config/", AuthConfigView.as_view(), name="auth-config"),
     path("me/", MeView.as_view(), name="auth-me"),
     path("me/delete/", AccountDeleteView.as_view(), name="auth-delete"),
     path("me/export/", DataExportView.as_view(), name="auth-export"),

@@ -34,6 +34,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     # Hashed recovery codes (one-time), JSON list of sha256 hex digests
     totp_recovery_hashes = models.JSONField(default=list, blank=True)
     live_trading_enabled = models.BooleanField(default=False)
+    # Keycloak subject (token "sub") once the account is linked to Keycloak
+    keycloak_sub = models.CharField(max_length=64, unique=True, null=True, blank=True)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     deletion_requested_at = models.DateTimeField(null=True, blank=True)
@@ -49,6 +51,10 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self) -> str:
         return self.email
+
+    @property
+    def auth_provider(self) -> str:
+        return "keycloak" if self.keycloak_sub else "legacy"
 
 
 class VenueCredential(models.Model):

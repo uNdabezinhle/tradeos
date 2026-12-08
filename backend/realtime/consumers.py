@@ -47,6 +47,18 @@ class FeedConsumer(AsyncJsonWebsocketConsumer):
 
     @database_sync_to_async
     def _resolve_user_id(self, token: str) -> str | None:
+        from django.conf import settings
+
+        if settings.KEYCLOAK_ENABLED:
+            from accounts.keycloak import looks_like_keycloak_token, resolve_user, verify_token
+
+            if looks_like_keycloak_token(token):
+                try:
+                    return str(resolve_user(verify_token(token)).id)
+                except Exception:
+                    return None
+        if not settings.LEGACY_AUTH_ENABLED:
+            return None
         try:
             access = AccessToken(token)
             return str(access["user_id"])
