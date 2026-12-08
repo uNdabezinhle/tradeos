@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/mode_badge.dart';
+import 'bot_analytics_screen.dart';
 
 class BotDetailScreen extends StatefulWidget {
   const BotDetailScreen({super.key, required this.botId, this.initial});
@@ -141,6 +142,52 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
     }
   }
 
+  void _openAnalytics(Map<String, dynamic> b) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => BotAnalyticsScreen(botId: widget.botId, title: b['name']?.toString()),
+      ),
+    );
+  }
+
+  Future<void> _duplicate(Map<String, dynamic> b) async {
+    final ctrl = TextEditingController(text: '${b['name'] ?? 'Bot'} (copy)');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Duplicate bot'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Copies the strategy, parameters and risk settings into a new draft '
+              'shadow bot with no allocation.',
+              style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+            ),
+            TextField(controller: ctrl, decoration: const InputDecoration(labelText: 'Name')),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Duplicate')),
+        ],
+      ),
+    );
+    if (name == null || !mounted) return;
+    try {
+      final copy = await context.read<PortfolioState>().duplicateBot(widget.botId, name: name);
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => BotDetailScreen(botId: copy['id'].toString(), initial: copy),
+        ),
+      );
+    } catch (e) {
+      setState(() => error = e.toString());
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final b = bot ?? {};
@@ -152,6 +199,19 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
       appBar: AppBar(
         title: Text(b['name']?.toString() ?? 'Bot'),
         actions: [
+          IconButton(
+            tooltip: 'Analytics dashboard',
+            icon: const Icon(Icons.insights),
+            onPressed: () => _openAnalytics(b),
+          ),
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              if (v == 'duplicate') _duplicate(b);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'duplicate', child: Text('Duplicate bot')),
+            ],
+          ),
           Padding(
             padding: const EdgeInsets.only(right: 12),
             child: Center(child: ModeBadge(mode)),
@@ -197,6 +257,12 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                         ],
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  FilledButton.tonalIcon(
+                    onPressed: () => _openAnalytics(b),
+                    icon: const Icon(Icons.insights),
+                    label: const Text('Open analytics dashboard'),
                   ),
                   const SizedBox(height: 12),
                   Wrap(

@@ -9,6 +9,7 @@ import '../widgets/mode_badge.dart';
 import '../widgets/onboarding_banner.dart';
 import '../widgets/partner_checklist.dart';
 import '../widgets/pnl_text.dart';
+import 'bot_compare_screen.dart';
 import 'bot_detail_screen.dart';
 
 class PortfolioScreen extends StatelessWidget {
@@ -22,6 +23,13 @@ class PortfolioScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('Portfolio'),
         actions: [
+          IconButton(
+            tooltip: 'Compare bots',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const BotCompareScreen()),
+            ),
+            icon: const Icon(Icons.leaderboard_outlined),
+          ),
           IconButton(
             tooltip: 'Refresh',
             onPressed: portfolio.refresh,

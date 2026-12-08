@@ -100,6 +100,28 @@ class PortfolioState extends ChangeNotifier {
     return _asList(raw);
   }
 
+  /// Dashboard metrics for one bot. [range]: 24h, 7d, 30d, 90d or all.
+  Future<Map<String, dynamic>> botAnalytics(String botId, {String range = '30d'}) async {
+    final raw = await api.get('/api/v1/bots/$botId/analytics/?range=$range');
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  /// Every bot side by side, plus tier usage (bots used / allowed).
+  Future<Map<String, dynamic>> compareBots({String range = '30d'}) async {
+    final raw = await api.get('/api/v1/bots/compare/?range=$range');
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  /// Copies a bot's configuration into a new draft shadow bot.
+  Future<Map<String, dynamic>> duplicateBot(String botId, {String? name}) async {
+    final raw = await api.post(
+      '/api/v1/bots/$botId/duplicate/',
+      body: {if (name != null && name.isNotEmpty) 'name': name},
+    );
+    await refresh();
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
   Future<List<Map<String, dynamic>>> riskRejections(String botId) async {
     final raw = await api.get('/api/v1/bots/$botId/risk-rejections/');
     return _asList(raw);
