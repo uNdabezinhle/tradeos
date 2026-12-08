@@ -8,6 +8,7 @@ from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenRefreshView
 
 from accounts.models import ControlAuditLog, VenueCredential
 from accounts.serializers import (
@@ -17,6 +18,49 @@ from accounts.serializers import (
     VenueCredentialSerializer,
 )
 from wallet.services import ensure_cash_account
+
+
+def _legacy_disabled() -> Response | None:
+    """Old email/password/TOTP endpoints answer 410 once Keycloak is the only login."""
+    from django.conf import settings
+
+    if getattr(settings, "LEGACY_AUTH_ENABLED", True):
+        return None
+    return Response(
+        {"detail": "Sign in with your TRADΞOS ID.", "code": "use_keycloak"},
+        status=status.HTTP_410_GONE,
+    )
+
+
+class AuthConfigView(APIView):
+    """Public: tells the app which sign-in methods are on (no secrets)."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes: list = []
+
+    def get(self, request):
+        from django.conf import settings
+
+        keycloak = {"enabled": settings.KEYCLOAK_ENABLED}
+        if settings.KEYCLOAK_ENABLED:
+            from accounts.keycloak import issuer
+
+            keycloak.update(
+                {
+                    "issuer": issuer(),
+                    "realm": settings.KEYCLOAK_REALM,
+                    "client_id": settings.KEYCLOAK_APP_CLIENT_ID,
+                    "scopes": ["openid", "profile", "email"],
+                }
+            )
+        return Response(
+            {"keycloak": keycloak, "legacy_auth_enabled": settings.LEGACY_AUTH_ENABLED}
+        )
+
+
+class LegacyTokenRefreshView(TokenRefreshView):
+    def post(self, request, *args, **kwargs):
+        return _legacy_disabled() or super().post(request, *args, **kwargs)
 
 
 def _tokens_for(user) -> dict:
@@ -34,6 +78,8 @@ class RegisterView(APIView):
 
     @transaction.atomic
     def post(self, request):
+        if (gone := _legacy_disabled()) is not None:
+            return gone
         ser = RegisterSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         user = ser.save()
@@ -48,6 +94,8 @@ class LoginView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
+        if (gone := _legacy_disabled()) is not None:
+            return gone
         ser = LoginSerializer(data=request.data, context={"request": request})
         ser.is_valid(raise_exception=True)
         return Response(_tokens_for(ser.validated_data["user"]))
@@ -62,7 +110,14 @@ class MeView(generics.RetrieveUpdateAPIView):
 
 class TotpEnrolView(APIView):
     def post(self, request):
+        if (gone := _legacy_disabled()) is not None:
+            return gone
         user = request.user
+        if user.keycloak_sub:
+            return Response(
+                {"detail": "Manage two-factor in Account settings.", "code": "use_keycloak"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if user.totp_enabled:
             return Response(
                 {"detail": "TOTP is already enabled."},
@@ -79,6 +134,8 @@ class TotpEnrolView(APIView):
 
 class TotpConfirmView(APIView):
     def post(self, request):
+        if (gone := _legacy_disabled()) is not None:
+            return gone
         code = request.data.get("code", "")
         user = request.user
         if not user.totp_secret:
@@ -129,6 +186,21 @@ class AccountDeleteView(APIView):
         from django.utils import timezone
 
         from bots.models import Bot
+
+        if user.keycloak_sub:
+            # Remove the identity first: if that fails, nothing local changes
+            from accounts.keycloak_admin import KeycloakAdminError, get_admin
+
+            try:
+                get_admin().delete_user(user.keycloak_sub)
+            except KeycloakAdminError as exc:
+                if exc.code != "idp_user_not_found":
+                    return Response(
+                        {"detail": "Could not delete your TRADΞOS ID. Try again shortly.",
+                         "code": exc.code},
+                        status=status.HTTP_502_BAD_GATEWAY,
+                    )
+            user.keycloak_sub = None
 
         Bot.objects.filter(owner=user, status=Bot.Status.RUNNING).update(
             status=Bot.Status.STOPPED
@@ -213,6 +285,17 @@ class EnableLiveTradingView(APIView):
 
     def post(self, request):
         user = request.user
+        if user.keycloak_sub:
+            # Keycloak owns MFA: check the identity's credentials live
+            from accounts.keycloak_admin import KeycloakAdminError, get_admin
+
+            try:
+                has_otp = get_admin().has_otp(user.keycloak_sub)
+            except KeycloakAdminError as exc:
+                return Response({"detail": str(exc), "code": exc.code}, status=exc.status)
+            if user.totp_enabled != has_otp:
+                user.totp_enabled = has_otp
+                user.save(update_fields=["totp_enabled"])
         if not user.totp_enabled:
             return Response(
                 {

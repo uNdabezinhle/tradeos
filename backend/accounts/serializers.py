@@ -21,6 +21,7 @@ class UserSerializer(serializers.ModelSerializer):
             "totp_enabled",
             "live_trading_enabled",
             "date_joined",
+            "auth_provider",
         )
         read_only_fields = fields
 
