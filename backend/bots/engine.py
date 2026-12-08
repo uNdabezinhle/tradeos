@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import logging
 from decimal import ROUND_DOWN, Decimal
 from typing import Any
@@ -78,9 +79,27 @@ def closed_candles(candles: list, interval: str, now_ts: int) -> list:
     return candles
 
 
-def _await(coro):
-    """Run a single coroutine from sync code."""
-    return asyncio.run(coro)
+def _await(adapter, coro):
+    """Run one adapter coroutine from sync code.
+
+    Each call gets a fresh event loop (asyncio.run), so the adapter's pooled
+    HTTP client must be closed inside that same loop. Otherwise the next call
+    reuses connections bound to a closed loop and fails with
+    "RuntimeError: Event loop is closed" (seen with real venues; PaperBroker
+    has no client so tests never hit it).
+    """
+
+    async def _run():
+        try:
+            return await coro
+        finally:
+            aclose = getattr(adapter, "aclose", None)
+            if callable(aclose):
+                result = aclose()
+                if inspect.isawaitable(result):
+                    await result
+
+    return asyncio.run(_run())
 
 
 def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
@@ -159,8 +178,8 @@ def run_tick_sync(bot_id) -> dict[str, Any]:
         return {"ok": False, "error": str(exc)}
 
     try:
-        candles = _await(adapter.get_candles(bot.symbol, bot.interval, limit=220))
-        quote = _await(adapter.get_quote(bot.symbol))
+        candles = _await(adapter, adapter.get_candles(bot.symbol, bot.interval, limit=220))
+        quote = _await(adapter, adapter.get_quote(bot.symbol))
     except BrokerError as exc:
         bot.last_error = str(exc)[:2000]
         bot.status = Bot.Status.ERROR
@@ -247,6 +266,7 @@ def run_tick_sync(bot_id) -> dict[str, Any]:
     coid = client_order_id(bot.id, decision.intent.value, candle_ts)
     try:
         order = _await(
+            adapter,
             adapter.place_order(
                 symbol=bot.symbol,
                 side=side,
@@ -348,10 +368,10 @@ def liquidate_bot_sync(bot_id) -> dict[str, Any]:
 
     if pos.quantity > 0:
         try:
-            quote = _await(adapter.get_quote(bot.symbol))
-            candles = _await(adapter.get_candles(bot.symbol, bot.interval, limit=2))
+            quote = _await(adapter, adapter.get_quote(bot.symbol))
+            candles = _await(adapter, adapter.get_candles(bot.symbol, bot.interval, limit=2))
             candle_ts = candles[-1].ts if candles else int(timezone.now().timestamp())
-            symbols = _await(adapter.get_symbols())
+            symbols = _await(adapter, adapter.get_symbols())
             spec = next((s for s in symbols if s.symbol == bot.symbol), None)
             qty = pos.quantity
             if spec is not None:
@@ -365,6 +385,7 @@ def liquidate_bot_sync(bot_id) -> dict[str, Any]:
             if qty > 0:
                 coid = client_order_id(bot.id, "liquidate", candle_ts)
                 order = _await(
+                    adapter,
                     adapter.place_order(
                         symbol=bot.symbol,
                         side=OrderSide.SELL,
