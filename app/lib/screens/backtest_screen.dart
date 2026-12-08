@@ -14,6 +14,18 @@ class BacktestScreen extends StatefulWidget {
   State<BacktestScreen> createState() => _BacktestScreenState();
 }
 
+/// Shorter defaults than the live schema so the 300-bar synthetic series
+/// produces trades. Other strategies use their server-side schema defaults.
+const _backtestParamOverrides = <String, Map<String, dynamic>>{
+  'sma_crossover': {'fast_period': 10, 'slow_period': 30},
+  'rsi_mean_reversion': {'period': 14, 'oversold': 30, 'overbought': 70},
+};
+
+const _fallbackStrategies = <Map<String, dynamic>>[
+  {'key': 'sma_crossover', 'display_name': 'SMA Crossover', 'param_schema': {}},
+  {'key': 'rsi_mean_reversion', 'display_name': 'RSI Mean Reversion', 'param_schema': {}},
+];
+
 class _BacktestScreenState extends State<BacktestScreen> {
   String strategyKey = 'sma_crossover';
   bool busy = false;
@@ -21,6 +33,33 @@ class _BacktestScreenState extends State<BacktestScreen> {
   Map<String, dynamic>? result;
   Map<String, dynamic>? gridResult;
   String? error;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final p = context.read<PortfolioState>();
+      if (p.strategies.isEmpty) p.refresh();
+    });
+  }
+
+  List<Map<String, dynamic>> _strategies(BuildContext context) {
+    final live = context.watch<PortfolioState>().strategies;
+    return live.isEmpty ? _fallbackStrategies : live;
+  }
+
+  Map<String, dynamic> _paramsFor(String key) {
+    final override = _backtestParamOverrides[key];
+    if (override != null) return Map<String, dynamic>.from(override);
+    final match = context
+        .read<PortfolioState>()
+        .strategies
+        .where((s) => s['key'] == key)
+        .toList();
+    if (match.isEmpty) return {};
+    final schema = Map<String, dynamic>.from(match.first['param_schema'] as Map? ?? {});
+    return {for (final e in schema.entries) e.key: (e.value as Map)['default']};
+  }
 
   Future<void> _run() async {
     setState(() {
@@ -44,9 +83,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
       } else {
         final data = await context.read<PortfolioState>().runBacktest({
           'strategy_key': strategyKey,
-          'strategy_params': strategyKey == 'sma_crossover'
-              ? {'fast_period': 10, 'slow_period': 30}
-              : {'period': 14, 'oversold': 30, 'overbought': 70},
+          'strategy_params': _paramsFor(strategyKey),
           'symbol': 'BTC/USDT',
           'allocation': '10000',
           'use_synthetic': true,
@@ -69,6 +106,9 @@ class _BacktestScreenState extends State<BacktestScreen> {
             .toList() ??
         [];
     final ret = double.tryParse('${metrics?['total_return_pct'] ?? 0}') ?? 0;
+    final strategies = _strategies(context);
+    final keys = strategies.map((s) => s['key'].toString()).toList();
+    if (!keys.contains(strategyKey) && keys.isNotEmpty) strategyKey = keys.first;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Backtest')),
@@ -84,11 +124,19 @@ class _BacktestScreenState extends State<BacktestScreen> {
           DropdownButtonFormField<String>(
             value: strategyKey,
             decoration: const InputDecoration(labelText: 'Strategy'),
-            items: const [
-              DropdownMenuItem(value: 'sma_crossover', child: Text('SMA Crossover')),
-              DropdownMenuItem(value: 'rsi_mean_reversion', child: Text('RSI Mean Reversion')),
+            items: [
+              for (final s in strategies)
+                DropdownMenuItem(
+                  value: s['key'].toString(),
+                  child: Text(s['display_name']?.toString() ?? s['key'].toString()),
+                ),
             ],
-            onChanged: busy ? null : (v) => setState(() => strategyKey = v ?? strategyKey),
+            onChanged: busy
+                ? null
+                : (v) => setState(() {
+                      strategyKey = v ?? strategyKey;
+                      if (strategyKey != 'sma_crossover') gridMode = false;
+                    }),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
@@ -98,7 +146,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
               style: TextStyle(fontSize: 11, color: TradeosColors.textMuted),
             ),
             value: gridMode,
-            onChanged: busy
+            onChanged: busy || strategyKey != 'sma_crossover'
                 ? null
                 : (v) => setState(() {
                       gridMode = v;
