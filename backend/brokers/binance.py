@@ -212,6 +212,10 @@ class ShadowBinanceAdapter(BrokerAdapter):
         self._data = BinancePublicAdapter(**kwargs)
         self._paper = PaperBroker()
 
+    async def aclose(self) -> None:
+        """Close the pooled public-data HTTP client (see bots.engine._await)."""
+        await self._data.aclose()
+
     async def get_symbols(self) -> list[SymbolSpec]:
         return await self._data.get_symbols()
 
