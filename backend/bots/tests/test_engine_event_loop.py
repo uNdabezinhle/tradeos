@@ -55,3 +55,35 @@ def test_await_works_for_adapters_without_aclose():
 
     p = Paper()
     assert _await(p, p.get_quote("X")) == 1
+
+
+def test_shadow_binance_closes_its_data_client_each_call():
+    """The real failure: ShadowBinanceAdapter wraps a pooled public client."""
+    import httpx
+
+    from brokers.binance import ShadowBinanceAdapter
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            json={"symbol": "BTCUSDT", "bidPrice": "100", "askPrice": "102"},
+        )
+
+    adapter = ShadowBinanceAdapter(testnet=True)
+    data = adapter._data
+    clients = []
+
+    def make_client():
+        if data._client is None:
+            data._client = httpx.AsyncClient(
+                base_url=data.base_url, transport=httpx.MockTransport(handler)
+            )
+            clients.append(data._client)
+        return data._client
+
+    data._get_client = make_client
+    _await(adapter, adapter.get_quote("BTC/USDT"))
+    _await(adapter, adapter.get_quote("BTC/USDT"))
+    assert len(clients) == 2  # fresh client per loop
+    assert all(c.is_closed for c in clients)
+    assert data._client is None
