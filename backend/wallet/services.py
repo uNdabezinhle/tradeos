@@ -114,6 +114,8 @@ def allocate_to_bot(
     """Move capital from user cash to bot allocation (FR-013/014)."""
     if amount <= 0:
         raise LedgerError("Allocation must be positive")
+    if hasattr(bot, "pool"):
+        raise LedgerError("Pool bots are funded by members' contributions, not allocations")
     cash = ensure_cash_account(user, asset)
     available = account_balance(cash)
     if amount > available:
@@ -143,6 +145,8 @@ def deallocate_from_bot(
     """Return capital from a stopped bot with no open position (FR-017)."""
     if amount <= 0:
         raise LedgerError("Deallocation must be positive")
+    if hasattr(bot, "pool"):
+        raise LedgerError("Pool money leaves through member withdrawals at dealing")
     status = getattr(bot, "status", None)
     if status == "running":
         raise LedgerError("Stop or pause the bot before withdrawing capital")

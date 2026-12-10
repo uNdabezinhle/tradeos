@@ -46,6 +46,8 @@ class BotSerializer(serializers.ModelSerializer):
         listing = getattr(instance, "source_listing", None)
         hidden = bool(listing and not listing.reveal_params and listing.owner_id != instance.owner_id)
         data["strategy_hidden"] = hidden
+        pool = getattr(instance, "pool", None) if hasattr(instance, "pool") else None
+        data["pool_id"] = str(pool.id) if pool else None
         if hidden:
             # A private marketplace strategy: copiers run it but don't see the settings.
             data["strategy_params"] = None
@@ -324,6 +326,18 @@ class BotSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("acknowledge_live_risk", None)
         validated_data.pop("preset", None)
+        if hasattr(instance, "pool"):
+            locked = {"strategy_key", "strategy_params", "interval", "symbol", "venue",
+                      "stop_loss_pct", "take_profit_pct", "max_position_pct", "max_drawdown_pct",
+                      "max_hold_minutes", "allow_short", "leverage", "allocation",
+                      "execution_mode"}
+            changed = [f for f in locked if f in validated_data
+                       and validated_data[f] != getattr(instance, f)]
+            if changed:
+                raise serializers.ValidationError(
+                    {f: ["This bot belongs to a pool; change it through a members' vote."]
+                     for f in changed}
+                )
         listing = instance.source_listing
         if listing and not listing.reveal_params:
             locked = {"strategy_key", "strategy_params", "interval", "symbol", "venue"}

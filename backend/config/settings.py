@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     "ops",
     "api_public",
     "marketplace",
+    "pools",
 ]
 
 MIDDLEWARE = [
@@ -282,6 +283,12 @@ STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 
 # Binance public data — testnet by default (safer for staging).
+# Community pools: members fund one bot and own units of it. Real money is off
+# until legal sign-off (pooling others' money is regulated: CISCA / FSCA).
+POOLS_LIVE_ENABLED = os.environ.get("POOLS_LIVE_ENABLED", "False").lower() in ("1", "true", "yes")
+POOLS_MAX_PERFORMANCE_FEE_PCT = os.environ.get("POOLS_MAX_PERFORMANCE_FEE_PCT", "30")
+POOLS_VOTE_DAYS = int(os.environ.get("POOLS_VOTE_DAYS", "3"))
+
 # Marketplace: creators set their own commission (% of copiers' profits above
 # a high-water mark) up to the cap; the platform keeps a share of each charge.
 MARKETPLACE_MAX_COMMISSION_PCT = os.environ.get("MARKETPLACE_MAX_COMMISSION_PCT", "50")

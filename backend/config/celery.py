@@ -22,6 +22,10 @@ app.conf.beat_schedule = {
         "task": "bots.tasks.fast_risk_checks",
         "schedule": 10.0,
     },
+    "pool-dealings": {
+        "task": "pools.tasks.process_due_dealings",
+        "schedule": 3600.0,
+    },
     "reconcile-live-bots": {
         "task": "bots.tasks.reconcile_all_live",
         "schedule": 300.0,

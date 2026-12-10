@@ -63,7 +63,7 @@ class _HomeShellState extends State<HomeShell> {
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Portfolio'),
-          NavigationDestination(icon: Icon(Icons.storefront_outlined), label: 'Market'),
+          NavigationDestination(icon: Icon(Icons.groups_outlined), label: 'Community'),
           NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), label: 'Wallet'),
           NavigationDestination(icon: Icon(Icons.science_outlined), label: 'Backtest'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),

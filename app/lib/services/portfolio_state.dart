@@ -168,6 +168,41 @@ class PortfolioState extends ChangeNotifier {
   Future<Map<String, dynamic>> marketplaceCopies() async =>
       Map<String, dynamic>.from(await api.get('/api/v1/marketplace/my-copies/') as Map);
 
+  // ------------------------------------------------------------ pools
+  Map<String, dynamic> _m(dynamic raw) => Map<String, dynamic>.from(raw as Map);
+
+  Future<Map<String, dynamic>> pools({bool mine = false}) async =>
+      _m(await api.get('/api/v1/pools/${mine ? '?mine=1' : ''}'));
+
+  Future<Map<String, dynamic>> pool(String id, {String? invite}) async =>
+      _m(await api.get('/api/v1/pools/$id/${invite != null ? '?invite=$invite' : ''}'));
+
+  Future<Map<String, dynamic>> poolByInvite(String code) async =>
+      _m(await api.get('/api/v1/pools/join/$code/'));
+
+  Future<Map<String, dynamic>> createPool(Map<String, dynamic> body) async {
+    final r = _m(await api.post('/api/v1/pools/', body: body));
+    await refresh();
+    return r;
+  }
+
+  Future<Map<String, dynamic>> poolAction(String id, String action, [Map<String, dynamic>? body]) async {
+    final r = _m(await api.post('/api/v1/pools/$id/$action/', body: body ?? {}));
+    if (action == 'contribute' || action == 'withdraw') await refresh();
+    return r;
+  }
+
+  Future<Map<String, dynamic>> updatePool(String id, Map<String, dynamic> body) async =>
+      _m(await api.patch('/api/v1/pools/$id/', body: body));
+
+  Future<Map<String, dynamic>> votePool(String id, String proposalId, bool approve) async =>
+      _m(await api.post('/api/v1/pools/$id/proposals/$proposalId/vote/', body: {'approve': approve}));
+
+  Future<List<Map<String, dynamic>>> poolTransactions(String id) async {
+    final r = _m(await api.get('/api/v1/pools/$id/transactions/'));
+    return _asList(r['transactions']);
+  }
+
   /// Shadow vs backtest replay over the same candles (422 when unavailable).
   Future<Map<String, dynamic>> drift(String botId, {int days = 30}) async {
     final raw = await api.get('/api/v1/bots/$botId/drift/?days=$days');
