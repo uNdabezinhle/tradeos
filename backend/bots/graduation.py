@@ -257,6 +257,12 @@ def check_live_probation(bot_id) -> dict[str, Any] | None:
 
 def promote(bot: Bot) -> None:
     now = timezone.now()
+    if bot.source_listing_id:
+        # Commission is owed on live profits only: start the mark at today's
+        # realised PnL so demo gains are never charged.
+        pos = bot.positions.filter(symbol=bot.symbol).first()
+        bot.commission_hwm = pos.realised_pnl if pos else Decimal("0")
+        bot.save(update_fields=["commission_hwm"])
     bot.execution_mode = Bot.ExecutionMode.LIVE
     bot.status = Bot.Status.PAUSED  # user starts it deliberately
     bot.graduated_at = now

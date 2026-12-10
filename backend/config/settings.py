@@ -55,6 +55,7 @@ INSTALLED_APPS = [
     "billing",
     "ops",
     "api_public",
+    "marketplace",
 ]
 
 MIDDLEWARE = [
@@ -281,6 +282,14 @@ STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 
 # Binance public data — testnet by default (safer for staging).
+# Marketplace: creators set their own commission (% of copiers' profits above
+# a high-water mark) up to the cap; the platform keeps a share of each charge.
+MARKETPLACE_MAX_COMMISSION_PCT = os.environ.get("MARKETPLACE_MAX_COMMISSION_PCT", "50")
+MARKETPLACE_PLATFORM_SHARE_PCT = os.environ.get("MARKETPLACE_PLATFORM_SHARE_PCT", "20")
+# A bot needs this much track record before it can be listed.
+MARKETPLACE_MIN_DAYS = int(os.environ.get("MARKETPLACE_MIN_DAYS", "7"))
+MARKETPLACE_MIN_TRADES = int(os.environ.get("MARKETPLACE_MIN_TRADES", "10"))
+
 # Optional server-wide MetaApi account for MetaTrader market data when a user
 # hasn't connected their own (demo/staging). Users' own credentials win.
 METAAPI_TOKEN = os.environ.get("METAAPI_TOKEN", "")

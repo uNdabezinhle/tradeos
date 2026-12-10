@@ -41,6 +41,18 @@ class BotSerializer(serializers.ModelSerializer):
     # any field sent explicitly overrides the preset's value.
     preset = serializers.CharField(write_only=True, required=False)
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        listing = getattr(instance, "source_listing", None)
+        hidden = bool(listing and not listing.reveal_params and listing.owner_id != instance.owner_id)
+        data["strategy_hidden"] = hidden
+        if hidden:
+            # A private marketplace strategy: copiers run it but don't see the settings.
+            data["strategy_params"] = None
+        if listing is not None:
+            data["source_listing_title"] = listing.title
+        return data
+
     def to_internal_value(self, data):
         key = data.get("preset") if hasattr(data, "get") else None
         if key:
@@ -78,6 +90,8 @@ class BotSerializer(serializers.ModelSerializer):
             "allow_short",
             "leverage",
             "max_hold_minutes",
+            "source_listing",
+            "commission_pct",
             "acknowledge_live_risk",
             "preset",
             "status",
@@ -96,6 +110,8 @@ class BotSerializer(serializers.ModelSerializer):
         )
         read_only_fields = (
             "id",
+            "source_listing",
+            "commission_pct",
             "status",
             "last_error",
             "last_tick_at",
@@ -308,6 +324,16 @@ class BotSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("acknowledge_live_risk", None)
         validated_data.pop("preset", None)
+        listing = instance.source_listing
+        if listing and not listing.reveal_params:
+            locked = {"strategy_key", "strategy_params", "interval", "symbol", "venue"}
+            changed = [f for f in locked if f in validated_data
+                       and validated_data[f] != getattr(instance, f)]
+            if changed:
+                raise serializers.ValidationError(
+                    {f: ["Set by the marketplace strategy you copied; it can't be changed."]
+                     for f in changed}
+                )
         if instance.status == Bot.Status.RUNNING:
             # Only risk limits editable while paused (E4-05)
             raise serializers.ValidationError(
@@ -336,6 +362,15 @@ class TradeSerializer(serializers.ModelSerializer):
             "executed_at",
             "client_order_id",
         )
+
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        from marketplace.services import redact_reason, strategy_hidden
+
+        if strategy_hidden(instance.bot):
+            data["signal_reason"] = redact_reason(data["signal_reason"])
+        return data
 
 
 class EquitySerializer(serializers.ModelSerializer):

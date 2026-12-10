@@ -63,6 +63,15 @@ class Bot(models.Model):
     last_tick_at = models.DateTimeField(null=True, blank=True)
     # Two-way trading (futures/paper). leverage scales the position cap; spot = 1.
     allow_short = models.BooleanField(default=False)
+    # Marketplace copy: the listing it came from, the commission rate agreed at
+    # copy time (later rate changes don't apply), and the realised-PnL
+    # high-water mark commission has already been charged up to.
+    source_listing = models.ForeignKey(
+        "marketplace.Listing", null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="copies",
+    )
+    commission_pct = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    commission_hwm = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
     # Scalping: force an exit once a position has been open this long.
     max_hold_minutes = models.PositiveIntegerField(null=True, blank=True)
     leverage = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("1"))

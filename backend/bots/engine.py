@@ -311,6 +311,11 @@ def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
                 pos.opened_at = None
         pos.save()
 
+    if bot.source_listing_id:
+        from marketplace.services import accrue_commission
+
+        accrue_commission(bot, pos)
+
 
 def _snapshot(bot: Bot, equity: Decimal, mark: Decimal) -> None:
     EquitySnapshot.objects.create(
@@ -547,6 +552,14 @@ def _build_adapter_for_bot(bot: Bot):
     )
 
 
+def _public_reason(bot: Bot, reason: str) -> str:
+    if not bot.source_listing_id:
+        return reason
+    from marketplace.services import redact_reason, strategy_hidden
+
+    return redact_reason(reason) if strategy_hidden(bot) else reason
+
+
 def _publish_tick(bot: Bot, result: dict[str, Any]) -> None:
     """Thin WebSocket notification — client refetches REST (ADR-007)."""
     try:
@@ -564,7 +577,7 @@ def _publish_tick(bot: Bot, result: dict[str, Any]) -> None:
             "mark": result.get("mark"),
             "intent": result.get("intent"),
             "allowed": result.get("allowed"),
-            "reason": (result.get("reason") or "")[:200],
+            "reason": _public_reason(bot, result.get("reason") or "")[:200],
             "candle_ts": result.get("candle_ts"),
         }
         if result.get("fill"):

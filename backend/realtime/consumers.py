@@ -178,6 +178,10 @@ def _db_snapshot(bot) -> dict:
         .values_list("executed_at", "side", "price", "quantity", "signal_reason")[:50]
     )
     trades.reverse()
+    from marketplace.services import redact_reason, strategy_hidden
+
+    if strategy_hidden(bot):
+        trades = [(t, s, p, q, redact_reason(r)) for t, s, p, q, r in trades]
     pos = bot.positions.filter(symbol=bot.symbol).first()
     step = INTERVAL_SECONDS.get(bot.interval, 3600)
     next_tick = bot.last_tick_at + timedelta(seconds=step) if bot.last_tick_at else None

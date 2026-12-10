@@ -7,6 +7,7 @@ import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import 'backtest_screen.dart';
 import 'create_bot_wizard.dart';
+import 'marketplace_screen.dart';
 import 'portfolio_screen.dart';
 import 'settings_screen.dart';
 import 'wallet_screen.dart';
@@ -49,6 +50,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final pages = [
       const PortfolioScreen(),
+      const MarketplaceScreen(),
       const WalletScreen(),
       const BacktestScreen(),
       const SettingsScreen(),
@@ -61,6 +63,7 @@ class _HomeShellState extends State<HomeShell> {
         onDestinationSelected: (i) => setState(() => _index = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Portfolio'),
+          NavigationDestination(icon: Icon(Icons.storefront_outlined), label: 'Market'),
           NavigationDestination(icon: Icon(Icons.account_balance_wallet_outlined), label: 'Wallet'),
           NavigationDestination(icon: Icon(Icons.science_outlined), label: 'Backtest'),
           NavigationDestination(icon: Icon(Icons.settings_outlined), label: 'Settings'),

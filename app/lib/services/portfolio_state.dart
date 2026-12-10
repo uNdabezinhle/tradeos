@@ -137,6 +137,37 @@ class PortfolioState extends ChangeNotifier {
     await refresh();
   }
 
+  // ------------------------------------------------------------ marketplace
+  Future<Map<String, dynamic>> marketplaceListings({String sort = 'return', bool mine = false}) async {
+    final raw = await api.get('/api/v1/marketplace/listings/?sort=$sort${mine ? '&mine=1' : ''}');
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<Map<String, dynamic>> publishBot(Map<String, dynamic> body) async {
+    final raw = await api.post('/api/v1/marketplace/listings/', body: body);
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<Map<String, dynamic>> updateListing(String id, Map<String, dynamic> body) async {
+    final raw = await api.patch('/api/v1/marketplace/listings/$id/', body: body);
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<Map<String, dynamic>> copyListing(String id, {String? name, String? allocation}) async {
+    final raw = await api.post('/api/v1/marketplace/listings/$id/copy/', body: {
+      if (name != null && name.isNotEmpty) 'name': name,
+      if (allocation != null && allocation.isNotEmpty) 'allocation': allocation,
+    });
+    await refresh();
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<Map<String, dynamic>> marketplaceEarnings() async =>
+      Map<String, dynamic>.from(await api.get('/api/v1/marketplace/earnings/') as Map);
+
+  Future<Map<String, dynamic>> marketplaceCopies() async =>
+      Map<String, dynamic>.from(await api.get('/api/v1/marketplace/my-copies/') as Map);
+
   /// Shadow vs backtest replay over the same candles (422 when unavailable).
   Future<Map<String, dynamic>> drift(String botId, {int days = 30}) async {
     final raw = await api.get('/api/v1/bots/$botId/drift/?days=$days');

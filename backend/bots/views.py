@@ -248,6 +248,14 @@ class BotViewSet(viewsets.ModelViewSet):
         Optional body overrides: name, symbol, interval, strategy_params.
         """
         source = self.get_object()
+        from marketplace.services import strategy_hidden
+
+        if strategy_hidden(source):
+            return Response(
+                {"detail": "This bot runs a private marketplace strategy. Copy it again from "
+                           "the marketplace instead.", "code": "private_strategy"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         data = {
             "name": request.data.get("name") or f"{source.name} (copy)"[:128],
             "venue": source.venue,
@@ -260,12 +268,20 @@ class BotViewSet(viewsets.ModelViewSet):
             "take_profit_pct": source.take_profit_pct,
             "max_daily_loss_pct": source.max_daily_loss_pct,
             "max_drawdown_pct": source.max_drawdown_pct,
+            "allow_short": source.allow_short,
+            "leverage": source.leverage,
+            "max_hold_minutes": source.max_hold_minutes,
             # A copy never inherits live mode
             "execution_mode": Bot.ExecutionMode.SHADOW,
         }
         ser = BotSerializer(data=data, context={"request": request})
         ser.is_valid(raise_exception=True)
         bot = ser.save()
+        if source.source_listing_id:
+            # A duplicate of a marketplace copy still owes the creator commission.
+            bot.source_listing_id = source.source_listing_id
+            bot.commission_pct = source.commission_pct
+            bot.save(update_fields=["source_listing", "commission_pct"])
         self._audit(bot, "bot.duplicated", {"source_bot_id": str(source.id)})
         return Response(BotSerializer(bot, context={"request": request}).data, status=201)
 
@@ -318,6 +334,9 @@ class BotViewSet(viewsets.ModelViewSet):
                 "client_order_id",
             ]
         )
+        from marketplace.services import redact_reason, strategy_hidden
+
+        hidden = strategy_hidden(bot)
         for t in Trade.objects.filter(bot=bot).order_by("-executed_at")[:5000]:
             writer.writerow(
                 [
@@ -328,7 +347,7 @@ class BotViewSet(viewsets.ModelViewSet):
                     str(t.price),
                     str(t.fee),
                     t.fee_asset,
-                    t.signal_reason,
+                    redact_reason(t.signal_reason) if hidden else t.signal_reason,
                     t.execution_mode,
                     t.client_order_id,
                 ]

@@ -6,6 +6,7 @@ import '../services/api_client.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/graduation_card.dart';
+import '../widgets/publish_listing_sheet.dart';
 import '../widgets/mode_badge.dart';
 import 'bot_analytics_screen.dart';
 import 'bot_live_screen.dart';
@@ -355,6 +356,11 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (b['source_listing_title'] != null)
+                            Text('Copied from "${b['source_listing_title']}" · '
+                                '${b['commission_pct']}% creator fee'
+                                '${b['strategy_hidden'] == true ? ' · private strategy' : ''}',
+                                style: const TextStyle(fontSize: 12, color: TradeosColors.accent)),
                           Text('$status · ${b['symbol']} · ${b['strategy_key']}',
                               style: const TextStyle(color: TradeosColors.textMuted)),
                           const SizedBox(height: 8),
@@ -403,6 +409,12 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      if (b['source_listing'] == null || b['strategy_hidden'] != true)
+                        OutlinedButton.icon(
+                          onPressed: () => showPublishListingSheet(context, b),
+                          icon: const Icon(Icons.storefront_outlined, size: 18),
+                          label: const Text('Share'),
+                        ),
                       ElevatedButton(
                         onPressed: () async {
                           try {
