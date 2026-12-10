@@ -36,6 +36,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
   String symbol = 'BTC/USDT';
   bool realHistory = false;
   bool allowShort = false;
+  String interval = '1h';
   bool busy = false;
   bool gridMode = false;
   bool walkMode = false;
@@ -78,6 +79,13 @@ class _BacktestScreenState extends State<BacktestScreen> {
         'venue': realHistory && venue != 'binance_futures' ? 'binance' : venue,
         'use_synthetic': !realHistory,
         'allow_short': allowShort && _twoWay(venue),
+        'interval': interval,
+        // Scalping intervals test with scalping exits: tight TP/SL and a max hold.
+        if (interval == '1m' || interval == '5m') ...{
+          'take_profit_pct': '0.6',
+          'stop_loss_pct': '0.4',
+          'max_hold_minutes': interval == '1m' ? 15 : 60,
+        },
       };
 
   Future<void> _run() async {
@@ -201,6 +209,20 @@ class _BacktestScreenState extends State<BacktestScreen> {
                       if (!symbol.endsWith('/USDT')) realHistory = false;
                       if (!_twoWay(venue)) allowShort = false;
                     }),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: interval,
+            decoration: const InputDecoration(labelText: 'Candle interval'),
+            items: const [
+              DropdownMenuItem(value: '1m', child: Text('1 minute (scalping)')),
+              DropdownMenuItem(value: '5m', child: Text('5 minutes (scalping)')),
+              DropdownMenuItem(value: '15m', child: Text('15 minutes')),
+              DropdownMenuItem(value: '1h', child: Text('1 hour')),
+              DropdownMenuItem(value: '4h', child: Text('4 hours')),
+              DropdownMenuItem(value: '1d', child: Text('1 day')),
+            ],
+            onChanged: busy ? null : (v) => setState(() => interval = v ?? '1h'),
           ),
           const SizedBox(height: 12),
           MarketPickerField(

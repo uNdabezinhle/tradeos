@@ -17,6 +17,21 @@ const _defaultSymbol = {
 };
 
 /// Venues where bots can sell short; leverage only on futures.
+/// 1m/5m bots are scalpers: tight exits checked on the live price every
+/// few seconds, a take-profit that must clear trading costs, and a max hold.
+const _scalpIntervals = {'1m', '5m'};
+
+/// Rough round-trip cost (fees + spread) per venue, mirrors the server check.
+const _roundTripCostPct = {
+  'paper': 0.2,
+  'binance': 0.2,
+  'binance_futures': 0.1,
+  'luno': 0.2,
+  'alpaca': 0.05,
+  'ibkr': 0.05,
+  'metatrader': 0.03,
+};
+
 const _shortVenues = {'paper', 'binance_futures', 'metatrader'};
 const _leverageVenues = {'binance_futures', 'metatrader'};
 
@@ -44,6 +59,7 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
   bool acknowledgeLive = false;
   bool allowShort = false;
   String leverage = '1';
+  String maxHold = '';
   String allocAmount = '1000';
   bool busy = false;
   String? error;
@@ -87,6 +103,7 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
         'execution_mode': mode,
         'allow_short': allowShort && _shortVenues.contains(venue),
         'leverage': _leverageVenues.contains(venue) ? leverage : '1',
+        if (maxHold.trim().isNotEmpty) 'max_hold_minutes': int.tryParse(maxHold.trim()),
       };
       if (mode == 'live') body['acknowledge_live_risk'] = true;
       final bot = await portfolio.createBot(body);
@@ -249,13 +266,38 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               value: interval,
               decoration: const InputDecoration(labelText: 'Interval'),
               items: const [
+                DropdownMenuItem(value: '1m', child: Text('1 minute (scalping)')),
+                DropdownMenuItem(value: '5m', child: Text('5 minutes (scalping)')),
                 DropdownMenuItem(value: '15m', child: Text('15 minutes')),
                 DropdownMenuItem(value: '1h', child: Text('1 hour')),
                 DropdownMenuItem(value: '4h', child: Text('4 hours')),
                 DropdownMenuItem(value: '1d', child: Text('1 day')),
               ],
-              onChanged: (v) => setState(() => interval = v ?? '1h'),
+              onChanged: (v) => setState(() {
+                interval = v ?? '1h';
+                if (_scalpIntervals.contains(interval)) {
+                  // Scalping defaults: tight exits that still clear costs, short holds.
+                  final floor = 2 * (_roundTripCostPct[venue] ?? 0.2);
+                  if (takeProfit.isEmpty) takeProfit = (floor + 0.2).toStringAsFixed(2);
+                  if (stopLoss == '5') stopLoss = '0.4';
+                  if (maxHold.isEmpty) maxHold = interval == '1m' ? '15' : '60';
+                  if (strategyKey == null || strategyKey == 'sma_crossover') {
+                    strategyKey = 'ema_scalp';
+                    params = {};
+                  }
+                }
+              }),
             ),
+            if (_scalpIntervals.contains(interval))
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: Text(
+                  'Scalping: exits are checked on the live price every ~10 seconds. '
+                  'Small wins are easily eaten by fees and spread, so the take-profit '
+                  'must clear the venue\'s trading costs.',
+                  style: TextStyle(fontSize: 11, color: TradeosColors.textMuted),
+                ),
+              ),
             const SizedBox(height: 12),
             TextField(
               decoration: const InputDecoration(
@@ -297,10 +339,30 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
             ),
             const SizedBox(height: 12),
             TextField(
-              decoration: const InputDecoration(labelText: 'Take-profit % (optional)'),
+              decoration: InputDecoration(
+                labelText: _scalpIntervals.contains(interval)
+                    ? 'Take-profit % (required)'
+                    : 'Take-profit % (optional)',
+                helperText: _scalpIntervals.contains(interval)
+                    ? 'At least ${(2 * (_roundTripCostPct[venue] ?? 0.2)).toStringAsFixed(2)}% '
+                        'on this venue (2× fees and spread).'
+                    : null,
+              ),
               keyboardType: TextInputType.number,
               controller: TextEditingController(text: takeProfit),
               onChanged: (v) => takeProfit = v,
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              decoration: InputDecoration(
+                labelText: 'Max hold (minutes, optional)',
+                helperText: _scalpIntervals.contains(interval)
+                    ? 'Closes a scalp that hasn\'t hit its target in time.'
+                    : 'Leave empty to hold until an exit signal.',
+              ),
+              keyboardType: TextInputType.number,
+              controller: TextEditingController(text: maxHold),
+              onChanged: (v) => maxHold = v,
             ),
             const SizedBox(height: 12),
             TextField(

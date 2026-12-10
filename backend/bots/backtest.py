@@ -94,6 +94,7 @@ def run_backtest(
     allow_short: bool = False,
     leverage: Decimal = Decimal("1"),
     funding_rate_8h: Decimal = Decimal("0"),
+    max_hold_seconds: int | None = None,
 ) -> BacktestResult:
     """Simulate ``candles``. Bars before ``trade_start`` are history only: the
     strategy sees them (indicator warm-up) but nothing trades or is measured.
@@ -125,6 +126,8 @@ def run_backtest(
     fees_paid = Decimal("0")
     funding_paid = Decimal("0")
     short_entries = 0
+    opened_ts: int | None = None
+    time_exits = 0
 
     strat_all = _to_strategy_candles(candles)
 
@@ -160,6 +163,8 @@ def run_backtest(
             take_profit_pct=take_profit_pct,
             max_drawdown_pct=max_drawdown_pct,
             leverage=leverage,
+            held_seconds=(c.ts - opened_ts) if qty != 0 and opened_ts is not None else None,
+            max_hold_seconds=max_hold_seconds,
         )
         signal: Signal = strategy.evaluate(window, params)
         short_signal = (
@@ -185,6 +190,8 @@ def run_backtest(
                     if order_qty * fill_price + fee > cash_free:
                         break
                 signed = -order_qty if short else order_qty
+                if qty == 0:
+                    opened_ts = c.ts
                 new_qty = qty + signed
                 avg_entry = (avg_entry * abs(qty) + fill_price * order_qty) / abs(new_qty)
                 qty = new_qty
@@ -214,8 +221,11 @@ def run_backtest(
                 losses += 1
             realised += pnl
             fees_paid += fee
+            if decision.reason.startswith("Time exit"):
+                time_exits += 1
             qty = Decimal("0")
             avg_entry = Decimal("0")
+            opened_ts = None
             trade_rows.append(BacktestTrade(
                 side=side, quantity=close_qty, price=fill_price, fee=fee,
                 reason=decision.reason, ts=c.ts, equity_after=equity_at(mark),
@@ -281,6 +291,7 @@ def run_backtest(
             "fees_paid": str(fees_paid.quantize(Decimal("0.01"))),
             "funding_paid": str(funding_paid.quantize(Decimal("0.01"))),
             "short_entries": short_entries,
+            "time_exits": time_exits,
             "allow_short": allow_short,
             "leverage": str(leverage),
             "final_equity": str(final_equity),
@@ -371,26 +382,40 @@ def generate_synthetic_candles(
     n: int = 500,
     start_price: Decimal = Decimal("50000"),
     seed: int = 42,
+    step_seconds: int = 3600,
 ) -> list[Candle]:
-    """Deterministic synthetic series for offline backtests without venue access."""
+    """Deterministic synthetic series for offline backtests without venue access.
+
+    Moves scale with the square root of the bar length (±1.5% per hour bar),
+    so 1m bars move ~0.2% rather than an hourly-sized jump. Prices keep
+    significant digits, so sub-dollar pairs (DOGE, PEPE) aren't rounded to 0.
+    """
     rng = random.Random(seed)
     candles: list[Candle] = []
     price = start_price
     base_ts = 1_700_000_000
+    vol = 0.015 * math.sqrt(step_seconds / 3600)
+    wick = Decimal(str(round(0.002 * math.sqrt(step_seconds / 3600), 6)))
+    # Quantum: 0.01 for prices ≥ 1 (unchanged), else ~6 significant digits.
+    quantum = (
+        Decimal("0.01") if start_price >= 1
+        else Decimal(1).scaleb(start_price.adjusted() - 5)
+    )
+    floor = max(start_price * Decimal("0.01"), quantum)
     for i in range(n):
-        change = Decimal(str(rng.uniform(-0.015, 0.015)))
+        change = Decimal(str(rng.uniform(-vol, vol)))
         open_p = price
-        close_p = max(Decimal("1"), price * (Decimal("1") + change))
-        high_p = max(open_p, close_p) * Decimal("1.002")
-        low_p = min(open_p, close_p) * Decimal("0.998")
+        close_p = max(floor, price * (Decimal("1") + change))
+        high_p = max(open_p, close_p) * (Decimal("1") + wick)
+        low_p = min(open_p, close_p) * (Decimal("1") - wick)
         candles.append(
             Candle(
-                open=open_p.quantize(Decimal("0.01")),
-                high=high_p.quantize(Decimal("0.01")),
-                low=low_p.quantize(Decimal("0.01")),
-                close=close_p.quantize(Decimal("0.01")),
+                open=open_p.quantize(quantum),
+                high=high_p.quantize(quantum),
+                low=low_p.quantize(quantum),
+                close=close_p.quantize(quantum),
                 volume=Decimal(str(rng.uniform(10, 100))),
-                ts=base_ts + i * 3600,
+                ts=base_ts + i * step_seconds,
             )
         )
         price = close_p

@@ -58,6 +58,8 @@ class RiskContext:
     take_profit_pct: Decimal | None
     max_drawdown_pct: Decimal | None
     leverage: Decimal = Decimal("1")
+    held_seconds: int | None = None  # how long the open position has been held
+    max_hold_seconds: int | None = None  # scalping: close after this long
 
 
 class RiskManager:
@@ -104,6 +106,21 @@ class RiskManager:
                 allowed=True,
                 intent=exit_intent,
                 reason=f"Take-profit triggered at {pnl_pct:.4f}% (limit {abs(ctx.take_profit_pct)}%)",
+                size_pct=Decimal("1"),
+                override=True,
+            )
+        if (
+            ctx.max_hold_seconds
+            and ctx.held_seconds is not None
+            and ctx.held_seconds >= ctx.max_hold_seconds
+        ):
+            return RiskDecision(
+                allowed=True,
+                intent=exit_intent,
+                reason=(
+                    f"Time exit after {ctx.held_seconds // 60} min "
+                    f"(max hold {ctx.max_hold_seconds // 60} min) at {pnl_pct:.4f}%"
+                ),
                 size_pct=Decimal("1"),
                 override=True,
             )

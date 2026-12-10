@@ -17,6 +17,11 @@ app.conf.beat_schedule = {
         "task": "bots.tasks.dispatch_ticks",
         "schedule": 60.0,
     },
+    "fast-risk-checks": {
+        # Scalping bots: stop-loss / take-profit / max hold on the live price
+        "task": "bots.tasks.fast_risk_checks",
+        "schedule": 10.0,
+    },
     "reconcile-live-bots": {
         "task": "bots.tasks.reconcile_all_live",
         "schedule": 300.0,
