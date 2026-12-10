@@ -72,9 +72,19 @@ def dispatch_ticks():
 def _load_candles(payload: dict):
     """Synthetic or venue candles for a backtest payload (venue falls back to synthetic)."""
     from bots.backtest import generate_synthetic_candles
+    from brokers.markets import synthetic_seed, synthetic_start_price
+
+    symbol = payload.get("symbol", "BTC/USDT")
+
+    def synthetic():
+        return generate_synthetic_candles(
+            n=int(payload.get("bars", 500)),
+            start_price=synthetic_start_price(symbol),
+            seed=synthetic_seed(symbol),
+        )
 
     if payload.get("use_synthetic", True):
-        return generate_synthetic_candles(n=int(payload.get("bars", 500)))
+        return synthetic()
 
     import asyncio
 
@@ -83,17 +93,22 @@ def _load_candles(payload: dict):
     adapter = build_adapter(payload.get("venue", "binance"), "shadow")
 
     async def _fetch():
-        return await adapter.get_candles(
-            payload.get("symbol", "BTC/USDT"),
-            payload.get("interval", "1h"),
-            limit=int(payload.get("bars", 500)),
-        )
+        try:
+            return await adapter.get_candles(
+                symbol,
+                payload.get("interval", "1h"),
+                limit=int(payload.get("bars", 500)),
+            )
+        finally:
+            aclose = getattr(adapter, "aclose", None)
+            if callable(aclose):
+                await aclose()
 
     try:
         return asyncio.run(_fetch())
     except Exception as exc:
         logger.warning("Venue candles failed (%s); falling back to synthetic", exc)
-        return generate_synthetic_candles(n=int(payload.get("bars", 500)))
+        return synthetic()
 
 
 @shared_task
