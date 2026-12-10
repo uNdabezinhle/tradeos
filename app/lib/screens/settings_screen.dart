@@ -18,10 +18,13 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   String? totpUri;
   final _totpCode = TextEditingController();
-  final _venue = TextEditingController(text: 'binance');
   final _label = TextEditingController(text: 'main');
   final _apiKey = TextEditingController();
   final _apiSecret = TextEditingController();
+  final _region = TextEditingController(text: 'new-york');
+  final _suffix = TextEditingController();
+  String venueKey = 'binance';
+  bool allowTrading = false;
   bool busy = false;
   String? message;
   List<Map<String, dynamic>> credentials = [];
@@ -35,10 +38,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _totpCode.dispose();
-    _venue.dispose();
     _label.dispose();
     _apiKey.dispose();
     _apiSecret.dispose();
+    _region.dispose();
+    _suffix.dispose();
     super.dispose();
   }
 
@@ -106,11 +110,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await api.post(
         '/api/v1/auth/credentials/',
         body: {
-          'venue': _venue.text.trim(),
+          'venue': venueKey,
           'label': _label.text.trim(),
           'api_key': _apiKey.text.trim(),
           'api_secret': _apiSecret.text.trim(),
-          'is_read_only': true,
+          'is_read_only': !allowTrading,
+          if (venueKey == 'metatrader')
+            'extra': {
+              'region': _region.text.trim().isEmpty ? 'new-york' : _region.text.trim(),
+              'symbol_suffix': _suffix.text.trim(),
+            },
         },
       );
       _apiKey.clear();
@@ -228,16 +237,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          TextField(controller: _venue, decoration: const InputDecoration(labelText: 'Venue')),
+          DropdownButtonFormField<String>(
+            value: venueKey,
+            decoration: const InputDecoration(labelText: 'Venue'),
+            items: const [
+              DropdownMenuItem(value: 'binance', child: Text('Binance')),
+              DropdownMenuItem(value: 'metatrader', child: Text('MetaTrader 4/5 (via MetaApi)')),
+              DropdownMenuItem(value: 'luno', child: Text('Luno')),
+              DropdownMenuItem(value: 'alpaca', child: Text('Alpaca')),
+              DropdownMenuItem(value: 'ibkr', child: Text('Interactive Brokers')),
+            ],
+            onChanged: (v) => setState(() => venueKey = v ?? 'binance'),
+          ),
+          if (venueKey == 'metatrader')
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                '1. Create a MetaApi account at metaapi.cloud and add your broker\'s MT4 or MT5 '
+                'login there (a demo account is fine).\n'
+                '2. Paste the MetaApi token and that account\'s ID below. Your broker '
+                'password stays with MetaApi; TRADΞOS stores only the token, encrypted.',
+                style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+              ),
+            ),
           const SizedBox(height: 8),
           TextField(controller: _label, decoration: const InputDecoration(labelText: 'Label')),
           const SizedBox(height: 8),
-          TextField(controller: _apiKey, decoration: const InputDecoration(labelText: 'API key')),
+          TextField(
+            controller: _apiKey,
+            decoration: InputDecoration(
+                labelText: venueKey == 'metatrader' ? 'MetaApi token' : 'API key'),
+          ),
           const SizedBox(height: 8),
           TextField(
             controller: _apiSecret,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'API secret'),
+            obscureText: venueKey != 'metatrader',
+            decoration: InputDecoration(
+                labelText: venueKey == 'metatrader' ? 'MetaApi account ID' : 'API secret'),
+          ),
+          if (venueKey == 'metatrader') ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _region,
+              decoration: const InputDecoration(
+                labelText: 'MetaApi region',
+                helperText: 'Shown on your MetaApi account page, e.g. new-york or london',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _suffix,
+              decoration: const InputDecoration(
+                labelText: 'Broker symbol suffix (optional)',
+                helperText: 'If your broker names EURUSD as EURUSD.m, enter .m',
+              ),
+            ),
+          ],
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Allow trading with this key', style: TextStyle(fontSize: 14)),
+            subtitle: const Text(
+              'Off = read-only: prices and demo bots only. Needed on for a bot to go live.',
+              style: TextStyle(fontSize: 11, color: TradeosColors.textMuted),
+            ),
+            value: allowTrading,
+            onChanged: (v) => setState(() => allowTrading = v),
           ),
           const SizedBox(height: 12),
           ElevatedButton(

@@ -281,6 +281,12 @@ STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 
 # Binance public data — testnet by default (safer for staging).
+# Optional server-wide MetaApi account for MetaTrader market data when a user
+# hasn't connected their own (demo/staging). Users' own credentials win.
+METAAPI_TOKEN = os.environ.get("METAAPI_TOKEN", "")
+METAAPI_ACCOUNT_ID = os.environ.get("METAAPI_ACCOUNT_ID", "")
+METAAPI_REGION = os.environ.get("METAAPI_REGION", "new-york")
+
 BINANCE_TESTNET = os.environ.get("BINANCE_TESTNET", "True").lower() in ("1", "true", "yes")
 
 SENTRY_DSN = os.environ.get("SENTRY_DSN", "")

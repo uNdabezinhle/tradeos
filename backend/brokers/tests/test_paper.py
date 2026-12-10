@@ -86,3 +86,23 @@ class TestFillModel:
             )
         )
         assert order.fee > 0
+
+
+def test_impact_is_per_notional_not_per_unit():
+    """1M PEPE (~$10) must not slip like 1M BTC; same dollar size, same impact."""
+    import asyncio
+    from decimal import Decimal as D
+
+    from brokers.base import OrderSide, Quote
+    from brokers.paper import PaperBroker
+
+    b = PaperBroker()
+    b.set_quote(Quote(symbol="PEPE/USDT", bid=D("0.00001"), ask=D("0.00001"), ts=0))
+    b.set_quote(Quote(symbol="BTC/USDT", bid=D("100000"), ask=D("100000"), ts=0))
+    pepe = asyncio.run(b.place_order(symbol="PEPE/USDT", side=OrderSide.BUY,
+                                     quantity=D("1000000"), client_order_id="p"))
+    btc = asyncio.run(b.place_order(symbol="BTC/USDT", side=OrderSide.BUY,
+                                    quantity=D("0.0001"), client_order_id="b"))
+    slip = lambda o, ref: (o.price - ref) / ref  # noqa: E731
+    assert slip(pepe, D("0.00001")) < D("0.0001")
+    assert abs(slip(pepe, D("0.00001")) - slip(btc, D("100000"))) < D("0.000001")

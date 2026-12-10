@@ -25,9 +25,12 @@ def _fernet() -> Fernet:
     return Fernet(key.encode() if isinstance(key, str) else key)
 
 
-def encrypt_credentials(api_key: str, api_secret: str) -> bytes:
-    payload = json.dumps({"api_key": api_key, "api_secret": api_secret}).encode()
-    return _fernet().encrypt(payload)
+def encrypt_credentials(api_key: str, api_secret: str, extra: dict | None = None) -> bytes:
+    """``extra`` holds venue settings that aren't keys (e.g. MetaApi region)."""
+    payload = {"api_key": api_key, "api_secret": api_secret}
+    if extra:
+        payload["extra"] = extra
+    return _fernet().encrypt(json.dumps(payload).encode())
 
 
 def decrypt_credentials(ciphertext: bytes) -> dict[str, str]:
@@ -36,7 +39,8 @@ def decrypt_credentials(ciphertext: bytes) -> dict[str, str]:
     except InvalidToken as exc:
         raise CredentialCryptoError("Credential decryption failed") from exc
     data = json.loads(raw.decode())
-    return {"api_key": data["api_key"], "api_secret": data["api_secret"]}
+    return {"api_key": data["api_key"], "api_secret": data["api_secret"],
+            "extra": data.get("extra") or {}}
 
 
 def key_hint(api_key: str) -> str:

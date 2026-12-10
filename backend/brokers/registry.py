@@ -29,6 +29,10 @@ def build_adapter(venue: str, mode: str, **kwargs) -> BrokerAdapter:
                 "Live trading blocked until LEGAL_LIVE_APPROVED=True (legal review gate).",
                 code="legal_gate",
             )
+        if venue == "metatrader":
+            from brokers.metatrader import MetaTraderLiveAdapter
+
+            return MetaTraderLiveAdapter(**_metatrader_kwargs(kwargs))
         if venue == "binance_futures":
             raise BrokerError(
                 "Live futures execution isn't available yet; futures bots trade on the demo wallet.",
@@ -66,6 +70,11 @@ def build_adapter(venue: str, mode: str, **kwargs) -> BrokerAdapter:
     if mode == "simulated" or venue in ("paper", "simulated"):
         return PaperBroker()
 
+    if venue == "metatrader":
+        from brokers.metatrader import ShadowMetaTraderAdapter
+
+        return ShadowMetaTraderAdapter(**_metatrader_kwargs(kwargs))
+
     if venue == "binance_futures":
         from brokers.binance import ShadowBinanceFuturesAdapter
 
@@ -92,3 +101,20 @@ def build_adapter(venue: str, mode: str, **kwargs) -> BrokerAdapter:
         return IBKRAdapter(paper=True)
 
     raise BrokerError(f"Unknown venue: {venue}", code="unknown_venue")
+
+
+def _metatrader_kwargs(kwargs: dict) -> dict:
+    """Map stored credential fields (or server defaults) to MetaApi settings.
+
+    Credential: api_key = MetaApi token, api_secret = MetaApi account ID,
+    extra = {"region": ..., "symbol_suffix": ...}.
+    """
+    from django.conf import settings
+
+    extra = kwargs.get("extra") or {}
+    return {
+        "token": kwargs.get("api_key") or getattr(settings, "METAAPI_TOKEN", ""),
+        "account_id": kwargs.get("api_secret") or getattr(settings, "METAAPI_ACCOUNT_ID", ""),
+        "region": extra.get("region") or getattr(settings, "METAAPI_REGION", "new-york"),
+        "symbol_suffix": extra.get("symbol_suffix", ""),
+    }

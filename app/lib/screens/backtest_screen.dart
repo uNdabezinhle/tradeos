@@ -22,6 +22,9 @@ const _backtestParamOverrides = <String, Map<String, dynamic>>{
   'rsi_mean_reversion': {'period': 14, 'oversold': 30, 'overbought': 70},
 };
 
+bool _twoWay(String venue) =>
+    venue == 'paper' || venue == 'binance_futures' || venue == 'metatrader';
+
 const _fallbackStrategies = <Map<String, dynamic>>[
   {'key': 'sma_crossover', 'display_name': 'SMA Crossover', 'param_schema': {}},
   {'key': 'rsi_mean_reversion', 'display_name': 'RSI Mean Reversion', 'param_schema': {}},
@@ -74,7 +77,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
         'symbol': symbol,
         'venue': realHistory && venue != 'binance_futures' ? 'binance' : venue,
         'use_synthetic': !realHistory,
-        'allow_short': allowShort && (venue == 'paper' || venue == 'binance_futures'),
+        'allow_short': allowShort && _twoWay(venue),
       };
 
   Future<void> _run() async {
@@ -179,6 +182,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
               DropdownMenuItem(value: 'paper', child: Text('Crypto (USDT)')),
               DropdownMenuItem(value: 'binance', child: Text('Crypto (USDT, Binance list)')),
               DropdownMenuItem(value: 'binance_futures', child: Text('Crypto futures (long & short)')),
+              DropdownMenuItem(value: 'metatrader', child: Text('Forex, gold & indices (MT4/MT5)')),
               DropdownMenuItem(value: 'luno', child: Text('Crypto (ZAR)')),
               DropdownMenuItem(value: 'alpaca', child: Text('US stocks & ETFs')),
               DropdownMenuItem(value: 'ibkr', child: Text('Stocks, ETFs & forex')),
@@ -191,10 +195,11 @@ class _BacktestScreenState extends State<BacktestScreen> {
                             'luno': 'BTC/ZAR',
                             'alpaca': 'SPY/USD',
                             'ibkr': 'EUR/USD',
+                            'metatrader': 'EUR/USD',
                           }[venue] ??
                           'BTC/USDT';
                       if (!symbol.endsWith('/USDT')) realHistory = false;
-                      if (venue != 'paper' && venue != 'binance_futures') allowShort = false;
+                      if (!_twoWay(venue)) allowShort = false;
                     }),
           ),
           const SizedBox(height: 12),
@@ -204,7 +209,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
             enabled: !busy,
             onChanged: (v) => setState(() => symbol = v),
           ),
-          if (venue == 'paper' || venue == 'binance_futures')
+          if (_twoWay(venue))
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Allow short trades', style: TextStyle(fontSize: 14)),

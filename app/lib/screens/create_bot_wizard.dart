@@ -10,14 +10,15 @@ const _defaultSymbol = {
   'paper': 'BTC/USDT',
   'binance': 'BTC/USDT',
   'binance_futures': 'BTC/USDT',
+  'metatrader': 'EUR/USD',
   'luno': 'BTC/ZAR',
   'alpaca': 'SPY/USD',
   'ibkr': 'SPY/USD',
 };
 
 /// Venues where bots can sell short; leverage only on futures.
-const _shortVenues = {'paper', 'binance_futures'};
-const _leverageVenues = {'binance_futures'};
+const _shortVenues = {'paper', 'binance_futures', 'metatrader'};
+const _leverageVenues = {'binance_futures', 'metatrader'};
 
 /// Four steps: strategy → market → risk → mode (mode last by design).
 class CreateBotWizard extends StatefulWidget {
@@ -182,6 +183,8 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
                 DropdownMenuItem(value: 'binance', child: Text('Binance spot (long only)')),
                 DropdownMenuItem(
                     value: 'binance_futures', child: Text('Binance futures (long & short)')),
+                DropdownMenuItem(
+                    value: 'metatrader', child: Text('MetaTrader 4/5 (forex, gold, indices)')),
                 DropdownMenuItem(value: 'luno', child: Text('Luno (ZAR pairs)')),
                 DropdownMenuItem(value: 'alpaca', child: Text('Alpaca (US stocks & ETFs)')),
                 DropdownMenuItem(value: 'ibkr', child: Text('IBKR (stocks, ETFs, forex)')),
@@ -194,6 +197,15 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               }),
             ),
             const SizedBox(height: 12),
+            if (venue == 'metatrader')
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text(
+                  'Prices come from your own MetaTrader account through MetaApi. '
+                  'Connect it under Settings → Venue API keys first.',
+                  style: TextStyle(fontSize: 11, color: TradeosColors.textMuted),
+                ),
+              ),
             MarketPickerField(
               venue: venue,
               symbol: symbol,

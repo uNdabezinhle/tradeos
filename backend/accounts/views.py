@@ -391,6 +391,7 @@ class CredentialHealthView(APIView):
                 "live",
                 api_key=secrets["api_key"],
                 api_secret=secrets["api_secret"],
+                extra=secrets.get("extra"),
             )
             if hasattr(adapter, "health_check"):
                 report = asyncio.run(adapter.health_check())

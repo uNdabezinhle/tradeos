@@ -28,6 +28,9 @@ from brokers.base import (
 DEFAULT_TAKER_FEE = Decimal("0.001")  # 10 bps
 
 
+IMPACT_REFERENCE_NOTIONAL = Decimal("100000")
+
+
 class PaperBroker(BrokerAdapter):
     venue = "paper"
 
@@ -106,10 +109,11 @@ class PaperBroker(BrokerAdapter):
 
     def _fill_price(self, side: OrderSide, quote: Quote, quantity: Decimal) -> Decimal:
         """Never better than the touch. Impact increases with size."""
-        # Approximate participation vs a notional unit of 1 BTC-equivalent
+        # Participation vs a reference notional of 100k quote currency, so the
+        # impact is the same per dollar whether a unit is 1 BTC, 1 PEPE or 1 EUR
+        # (a per-unit measure made 1,000 EUR or 1M PEPE look like huge orders).
         notional = quantity * quote.mid
-        unit = quote.mid  # 1 base unit notional
-        participation = notional / unit if unit else Decimal("0")
+        participation = notional / IMPACT_REFERENCE_NOTIONAL
         impact = self._impact * Decimal(str(math.sqrt(float(max(participation, Decimal("0"))))))
         if side == OrderSide.BUY:
             # Buy at ask or worse
