@@ -75,4 +75,5 @@ class ChargeSerializer(serializers.ModelSerializer):
     class Meta:
         model = CommissionCharge
         fields = ("id", "listing", "listing_title", "profit_base", "rate_pct", "commission",
-                  "platform_fee", "creator_amount", "status", "created_at")
+                  "platform_fee", "creator_amount", "status", "created_at", "settled_at",
+                  "attempts", "last_failure")

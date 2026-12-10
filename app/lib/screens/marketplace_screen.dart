@@ -324,9 +324,39 @@ class _MarketplaceEarningsScreenState extends State<MarketplaceEarningsScreen> {
     }
   }
 
+  bool busy = false;
+
+  Future<void> _run(Future<String> Function() action) async {
+    setState(() => busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final msg = await action();
+      messenger.showSnackBar(SnackBar(content: Text(msg)));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+    await _load();
+  }
+
+  Future<void> _payNow() => _run(() async {
+        final r = await context.read<PortfolioState>().settleCommission();
+        return 'Paid ${r['paid']} USDT (${r['settled']} charges). Outstanding ${r['outstanding']}.';
+      });
+
+  Future<void> _waive(String id) => _run(() async {
+        await context.read<PortfolioState>().waiveCommission(id);
+        return 'Commission waived.';
+      });
+
   @override
   Widget build(BuildContext context) {
     final listings = ((earnings?['listings'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map));
+    final recent = ((earnings?['recent'] as List?) ?? [])
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .where((c) => c['status'] == 'accrued');
+    final unpaid = ((copies?['unpaid'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map));
     final mine = ((copies?['copies'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map));
     return Scaffold(
       appBar: AppBar(title: const Text('Earnings & copies')),
@@ -346,8 +376,37 @@ class _MarketplaceEarningsScreenState extends State<MarketplaceEarningsScreen> {
             subtitle: Text('${l['copies']} copies (${l['live_copies']} live) · ${l['status']}'),
             trailing: Text('${l['accrued']}', style: tabular(const TextStyle(color: TradeosColors.profit))),
           ),
+        for (final c in recent)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text('Unpaid ${c['creator_amount']} USDT · ${c['listing_title']}'),
+            subtitle: (c['last_failure'] ?? '').toString().isEmpty
+                ? null
+                : Text('${c['last_failure']}', style: const TextStyle(fontSize: 11)),
+            trailing: TextButton(
+              onPressed: busy ? null : () => _waive('${c['id']}'),
+              child: const Text('Waive'),
+            ),
+          ),
         const Divider(height: 32),
         const Text('Bots I copied', style: TextStyle(fontWeight: FontWeight.w700)),
+        if (copies != null && unpaid.isNotEmpty) ...[
+          Text(
+            'Commission owed: ${copies!['total_owed']} USDT'
+            '${copies!['overdue'] == true ? ' · OVERDUE (no new copies or live promotions until paid)' : ''}',
+            style: tabular(TextStyle(
+              fontSize: 13,
+              color: copies!['overdue'] == true ? TradeosColors.loss : null,
+            )),
+          ),
+          Text('Paid from your wallet cash, oldest first. Unpaid for ${copies!['grace_days']} days counts as overdue.',
+              style: const TextStyle(fontSize: 11, color: TradeosColors.textMuted)),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton(onPressed: busy ? null : _payNow, child: const Text('Pay now')),
+          ),
+        ],
         for (final c in mine)
           ListTile(
             contentPadding: EdgeInsets.zero,

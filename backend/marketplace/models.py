@@ -44,9 +44,10 @@ class Listing(models.Model):
 class CommissionCharge(models.Model):
     """One commission accrual: profit above the copier's high-water mark × rate.
 
-    Only LIVE copies accrue real charges. Settlement (collecting from the copier
-    and paying the creator) runs through billing; until then charges stay
-    ACCRUED and are shown to both sides.
+    Only LIVE copies accrue real charges. Settlement moves the commission from
+    the copier's wallet cash to the creator (minus the platform share) through
+    the double-entry ledger; a charge stays ACCRUED until the copier's wallet
+    can cover it.
     """
 
     class Status(models.TextChoices):
@@ -70,6 +71,10 @@ class CommissionCharge(models.Model):
     creator_amount = models.DecimalField(max_digits=32, decimal_places=12)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.ACCRUED)
     created_at = models.DateTimeField(auto_now_add=True)
+    settled_at = models.DateTimeField(null=True, blank=True)
+    # Failed collection attempts (e.g. not enough wallet cash) and why.
+    attempts = models.PositiveIntegerField(default=0)
+    last_failure = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         ordering = ["-created_at"]

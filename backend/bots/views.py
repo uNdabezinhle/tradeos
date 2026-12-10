@@ -107,6 +107,14 @@ class BotViewSet(viewsets.ModelViewSet):
                 "This bot trades a community pool. Pooling members' money for real trading "
                 "needs regulatory approval and is switched off (POOLS_LIVE_ENABLED)."
             )
+        if bot.source_listing_id:
+            from marketplace.services import has_overdue
+
+            if has_overdue(user):
+                blockers.append(
+                    "You have marketplace commission overdue; settle it before taking "
+                    "another copy live."
+                )
         pos = bot.positions.filter(symbol=bot.symbol).first()
         if pos is not None and pos.quantity != 0:
             blockers.append("Close the demo position first (liquidate or wait for an exit).")

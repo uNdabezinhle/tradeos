@@ -18,10 +18,14 @@ from marketplace.services import (
     MarketplaceError,
     copy_listing,
     demo_commission_preview,
+    grace_days,
+    has_overdue,
     max_commission,
     platform_share,
     publish,
+    settle_for_subscriber,
     validate_commission,
+    waive_charge,
 )
 
 DISCLAIMER = (
@@ -183,8 +187,8 @@ def earnings(request):
         "total_settled": _sum(mine.filter(status=CommissionCharge.Status.SETTLED), "creator_amount"),
         "platform_share_pct": str(platform_share()),
         "recent": ChargeSerializer(mine[:20], many=True).data,
-        "note": "Commission accrues on live copies' profits above their previous best. "
-                "Payouts are settled through billing.",
+        "note": "Commission accrues on live copies' profits above their previous best "
+                "and is paid into your wallet when the copier's wallet covers it.",
     })
 
 
@@ -207,4 +211,46 @@ def my_copies(request):
             "demo_preview": str(demo_commission_preview(bot).quantize(Decimal("0.01")))
             if bot.execution_mode != Bot.ExecutionMode.LIVE else None,
         })
-    return Response({"copies": rows})
+    owed = CommissionCharge.objects.filter(subscriber=request.user,
+                                           status=CommissionCharge.Status.ACCRUED)
+    return Response({
+        "copies": rows,
+        "total_owed": _sum(owed, "commission"),
+        "overdue": has_overdue(request.user),
+        "grace_days": grace_days(),
+        "unpaid": ChargeSerializer(owed.order_by("created_at")[:20], many=True).data,
+    })
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def settle(request):
+    """Subscriber pays outstanding commission now from their wallet cash."""
+    result = settle_for_subscriber(request.user)
+    if result["settled"]:
+        ControlAuditLog.objects.create(user=request.user, action="commission.settle",
+                                       detail={"settled": result["settled"],
+                                               "paid": result["paid"]})
+    code = status.HTTP_200_OK
+    if result["outstanding_count"] and not result["settled"]:
+        code = status.HTTP_402_PAYMENT_REQUIRED
+        result["detail"] = result["shortfall_reason"] or "Not enough wallet cash."
+    return Response(result, status=code)
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def waive(request, charge_id):
+    """Creator forgives an unpaid commission."""
+    charge = CommissionCharge.objects.filter(pk=charge_id, creator=request.user).first()
+    if charge is None:
+        return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+    try:
+        charge = waive_charge(charge, request.user)
+    except MarketplaceError as exc:
+        return Response({"detail": str(exc), "code": exc.code}, status=status.HTTP_409_CONFLICT)
+    ControlAuditLog.objects.create(user=request.user, bot_id=charge.bot_id,
+                                   action="commission.waive",
+                                   detail={"charge_id": str(charge.id),
+                                           "commission": str(charge.commission)})
+    return Response(ChargeSerializer(charge).data)

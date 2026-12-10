@@ -296,6 +296,8 @@ MARKETPLACE_PLATFORM_SHARE_PCT = os.environ.get("MARKETPLACE_PLATFORM_SHARE_PCT"
 # A bot needs this much track record before it can be listed.
 MARKETPLACE_MIN_DAYS = int(os.environ.get("MARKETPLACE_MIN_DAYS", "7"))
 MARKETPLACE_MIN_TRADES = int(os.environ.get("MARKETPLACE_MIN_TRADES", "10"))
+# Unpaid commission older than this blocks new copies and promotions to live.
+MARKETPLACE_GRACE_DAYS = int(os.environ.get("MARKETPLACE_GRACE_DAYS", "7"))
 
 # Optional server-wide MetaApi account for MetaTrader market data when a user
 # hasn't connected their own (demo/staging). Users' own credentials win.

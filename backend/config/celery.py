@@ -26,6 +26,10 @@ app.conf.beat_schedule = {
         "task": "pools.tasks.process_due_dealings",
         "schedule": 3600.0,
     },
+    "settle-commissions": {
+        "task": "marketplace.tasks.settle_commissions",
+        "schedule": 6 * 3600.0,
+    },
     "reconcile-live-bots": {
         "task": "bots.tasks.reconcile_all_live",
         "schedule": 300.0,

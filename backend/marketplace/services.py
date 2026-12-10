@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -122,6 +123,11 @@ def copy_listing(user, listing: Listing, *, name: str | None = None,
         raise MarketplaceError("This listing isn't available any more.", "unavailable")
     if listing.owner_id == user.id:
         raise MarketplaceError("That's your own listing.", "own_listing")
+    if has_overdue(user):
+        raise MarketplaceError(
+            "You have marketplace commission overdue. Top up your wallet and settle it "
+            "before copying another bot.", "commission_overdue",
+        )
     src = listing.bot
     try:
         assert_can_create_bot(user, execution_mode=Bot.ExecutionMode.SHADOW, venue=src.venue)
@@ -182,6 +188,144 @@ def demo_commission_preview(bot: Bot) -> Decimal:
     pos = bot.positions.filter(symbol=bot.symbol).first()
     realised = pos.realised_pnl if pos else ZERO
     return max(ZERO, realised - bot.commission_hwm) * bot.commission_pct / 100
+
+
+# --------------------------------------------------------------- settlement
+COMMISSION_ASSET = "USDT"
+
+
+def grace_days() -> int:
+    return int(getattr(settings, "MARKETPLACE_GRACE_DAYS", 7))
+
+
+def platform_revenue_account():
+    from wallet.models import Account
+
+    account, _ = Account.objects.get_or_create(
+        owner=None, type=Account.Type.FEE_REVENUE, asset=COMMISSION_ASSET, label="marketplace",
+    )
+    return account
+
+
+def overdue_charges(user):
+    """Accrued charges the subscriber has left unpaid past the grace period."""
+    cutoff = timezone.now() - timedelta(days=grace_days())
+    return CommissionCharge.objects.filter(
+        subscriber=user, status=CommissionCharge.Status.ACCRUED, created_at__lt=cutoff,
+    )
+
+
+def has_overdue(user) -> bool:
+    return overdue_charges(user).exists()
+
+
+def settle_charge(charge: CommissionCharge) -> bool:
+    """Collect one charge from the subscriber's wallet cash and pay it out.
+
+    Ledger legs (all USDT, balanced): subscriber cash −commission, creator
+    cash +creator_amount, platform fee revenue +platform_fee. Idempotent: the
+    ledger reference is the charge id, and a settled charge is skipped.
+    Returns False (charge stays ACCRUED, attempt recorded) when the wallet
+    can't cover it.
+    """
+    from wallet.models import LedgerTransaction
+    from wallet.services import account_balance, ensure_cash_account, post
+
+    with transaction.atomic():
+        locked = CommissionCharge.objects.select_for_update().get(pk=charge.pk)
+        if locked.status != CommissionCharge.Status.ACCRUED:
+            return locked.status == CommissionCharge.Status.SETTLED
+        amount = locked.commission
+        if amount > 0:
+            payer = ensure_cash_account(locked.subscriber, COMMISSION_ASSET)
+            # Lock the payer's account row so two settlements can't both spend it.
+            type(payer).objects.select_for_update().get(pk=payer.pk)
+            available = account_balance(payer)
+            if available < amount:
+                locked.attempts += 1
+                locked.last_failure = (
+                    f"Wallet cash {available.quantize(Decimal('0.01'))} is below the "
+                    f"{amount.quantize(Decimal('0.01'))} commission due."
+                )
+                locked.save(update_fields=["attempts", "last_failure"])
+                charge.refresh_from_db()
+                return False
+            legs = [(payer, -amount)]
+            if locked.creator_amount > 0:
+                legs.append((ensure_cash_account(locked.creator, COMMISSION_ASSET),
+                             locked.creator_amount))
+            if locked.platform_fee > 0:
+                legs.append((platform_revenue_account(), locked.platform_fee))
+            post(
+                kind=LedgerTransaction.Kind.FEE,
+                reference=f"commission:{locked.id}",
+                legs=legs,
+                memo=f"Marketplace commission: {locked.listing.title}"[:255],
+                asset=COMMISSION_ASSET,
+            )
+        locked.status = CommissionCharge.Status.SETTLED
+        locked.settled_at = timezone.now()
+        locked.last_failure = ""
+        locked.save(update_fields=["status", "settled_at", "last_failure"])
+    charge.refresh_from_db()
+    return True
+
+
+def settle_for_subscriber(user) -> dict[str, Any]:
+    """Settle a subscriber's charges oldest first; stop at the first one the
+    wallet can't cover so later charges never jump the queue."""
+    settled, paid = 0, ZERO
+    pending = CommissionCharge.objects.filter(
+        subscriber=user, status=CommissionCharge.Status.ACCRUED,
+    ).order_by("created_at")
+    blocked = None
+    for charge in pending:
+        if settle_charge(charge):
+            settled += 1
+            paid += charge.commission
+        else:
+            blocked = charge
+            break
+    outstanding = CommissionCharge.objects.filter(
+        subscriber=user, status=CommissionCharge.Status.ACCRUED,
+    )
+    return {
+        "settled": settled,
+        "paid": str(paid),
+        "outstanding": str(sum((c.commission for c in outstanding), ZERO)),
+        "outstanding_count": outstanding.count(),
+        "shortfall_reason": blocked.last_failure if blocked else "",
+        "overdue": has_overdue(user),
+    }
+
+
+def settle_all() -> dict[str, int]:
+    """Periodic run: try to settle every subscriber with accrued charges."""
+    from django.contrib.auth import get_user_model
+
+    ids = CommissionCharge.objects.filter(status=CommissionCharge.Status.ACCRUED) \
+        .values_list("subscriber_id", flat=True).distinct()
+    users = get_user_model().objects.filter(id__in=list(ids))
+    settled = short = 0
+    for user in users:
+        out = settle_for_subscriber(user)
+        settled += out["settled"]
+        if out["outstanding_count"]:
+            short += 1
+    return {"subscribers": len(users), "settled": settled, "short": short}
+
+
+def waive_charge(charge: CommissionCharge, by_user) -> CommissionCharge:
+    """The creator may forgive an unpaid charge (nothing moves on the ledger)."""
+    if charge.creator_id != by_user.id:
+        raise MarketplaceError("Only the creator can waive a commission.", "not_creator")
+    with transaction.atomic():
+        locked = CommissionCharge.objects.select_for_update().get(pk=charge.pk)
+        if locked.status != CommissionCharge.Status.ACCRUED:
+            raise MarketplaceError("Only unpaid commissions can be waived.", "not_accrued")
+        locked.status = CommissionCharge.Status.WAIVED
+        locked.save(update_fields=["status"])
+    return locked
 
 
 # ------------------------------------------------------------------ privacy

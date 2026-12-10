@@ -168,6 +168,17 @@ class PortfolioState extends ChangeNotifier {
   Future<Map<String, dynamic>> marketplaceCopies() async =>
       Map<String, dynamic>.from(await api.get('/api/v1/marketplace/my-copies/') as Map);
 
+  /// Pay outstanding commission from wallet cash (oldest first).
+  Future<Map<String, dynamic>> settleCommission() async {
+    final raw = await api.post('/api/v1/marketplace/settle/');
+    await refresh();
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  /// Creator forgives an unpaid commission.
+  Future<void> waiveCommission(String chargeId) async =>
+      api.post('/api/v1/marketplace/charges/$chargeId/waive/');
+
   // ------------------------------------------------------------ pools
   Map<String, dynamic> _m(dynamic raw) => Map<String, dynamic>.from(raw as Map);
 
