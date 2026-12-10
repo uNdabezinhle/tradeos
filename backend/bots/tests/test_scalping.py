@@ -216,6 +216,6 @@ def test_synthetic_candles_scale_with_interval_and_keep_small_prices():
     assert all(D("0") < c.close < D("0.0001") for c in pepe)  # not clamped to 1
     hourly = generate_synthetic_candles(n=200, seed=1)
     minute = generate_synthetic_candles(n=200, seed=1, step_seconds=60)
-    move = lambda cs: max(abs(b.close / a.close - 1) for a, b in zip(cs, cs[1:]))  # noqa: E731
+    move = lambda cs: max(abs(b.close / a.close - 1) for a, b in zip(cs, cs[1:], strict=False))  # noqa: E731
     assert move(minute) < move(hourly) / 5
     assert minute[1].ts - minute[0].ts == 60
