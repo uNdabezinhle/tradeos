@@ -207,6 +207,13 @@ def _db_snapshot(bot) -> dict:
     }
 
 
+async def _close(adapter) -> None:
+    """Release the adapter's pooled HTTP client (one is built per fetch)."""
+    aclose = getattr(adapter, "aclose", None)
+    if callable(aclose):
+        await aclose()
+
+
 async def fetch_quote(venue: str, symbol: str) -> dict:
     """Public quote, cached for a moment so concurrent viewers share it."""
     from asgiref.sync import sync_to_async
@@ -218,7 +225,11 @@ async def fetch_quote(venue: str, symbol: str) -> dict:
     cached = await sync_to_async(cache.get)(key)
     if cached:
         return cached
-    quote = await build_adapter(venue, "shadow").get_quote(symbol)
+    adapter = build_adapter(venue, "shadow")
+    try:
+        quote = await adapter.get_quote(symbol)
+    finally:
+        await _close(adapter)
     data = {
         "symbol": symbol,
         "bid": str(quote.bid),
@@ -236,9 +247,11 @@ async def fetch_candles(venue: str, symbol: str, interval: str) -> list[dict]:
     from bots.tasks import INTERVAL_SECONDS
     from brokers.registry import build_adapter
 
-    candles = await build_adapter(venue, "shadow").get_candles(
-        symbol, interval, limit=SNAPSHOT_CANDLES
-    )
+    adapter = build_adapter(venue, "shadow")
+    try:
+        candles = await adapter.get_candles(symbol, interval, limit=SNAPSHOT_CANDLES)
+    finally:
+        await _close(adapter)
     step = INTERVAL_SECONDS.get(interval, 3600)
     now = int(time.time())
     return [
