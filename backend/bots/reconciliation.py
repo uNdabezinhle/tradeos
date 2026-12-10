@@ -39,6 +39,7 @@ def reconcile_bot(bot: Bot) -> dict[str, Any]:
         "live",
         api_key=secrets["api_key"],
         api_secret=secrets["api_secret"],
+        extra=secrets.get("extra"),
     )
 
     import asyncio

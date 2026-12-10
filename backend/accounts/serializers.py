@@ -95,6 +95,9 @@ class LoginSerializer(serializers.Serializer):
 class VenueCredentialSerializer(serializers.ModelSerializer):
     api_key = serializers.CharField(write_only=True)
     api_secret = serializers.CharField(write_only=True)
+    # Venue settings that aren't keys, stored encrypted with them. MetaTrader:
+    # {"region": "new-york", "symbol_suffix": ".m"}.
+    extra = serializers.DictField(write_only=True, required=False)
 
     class Meta:
         model = VenueCredential
@@ -104,6 +107,7 @@ class VenueCredentialSerializer(serializers.ModelSerializer):
             "label",
             "api_key",
             "api_secret",
+            "extra",
             "key_hint",
             "is_read_only",
             "last_used_at",
@@ -111,13 +115,31 @@ class VenueCredentialSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("id", "key_hint", "last_used_at", "created_at")
 
+    def validate(self, attrs):
+        attrs["venue"] = attrs.get("venue", "").lower()
+        extra = attrs.get("extra") or {}
+        if attrs["venue"] == "metatrader":
+            import re
+
+            region = str(extra.get("region") or "new-york")
+            if not re.match(r"^[a-z][a-z0-9-]{1,30}$", region):
+                raise serializers.ValidationError({"extra": ["Invalid MetaApi region."]})
+            suffix = str(extra.get("symbol_suffix") or "")
+            if len(suffix) > 8 or not re.match(r"^[A-Za-z0-9._-]*$", suffix):
+                raise serializers.ValidationError({"extra": ["Invalid symbol suffix."]})
+            attrs["extra"] = {"region": region, "symbol_suffix": suffix}
+        elif extra:
+            attrs["extra"] = {str(k)[:32]: str(v)[:64] for k, v in list(extra.items())[:5]}
+        return attrs
+
     def create(self, validated_data):
         api_key = validated_data.pop("api_key")
         api_secret = validated_data.pop("api_secret")
+        extra = validated_data.pop("extra", None)
         user = self.context["request"].user
         return VenueCredential.objects.create(
             user=user,
-            ciphertext=encrypt_credentials(api_key, api_secret),
+            ciphertext=encrypt_credentials(api_key, api_secret, extra),
             key_hint=key_hint(api_key),
             **validated_data,
         )

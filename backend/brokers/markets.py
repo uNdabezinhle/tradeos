@@ -29,6 +29,7 @@ class Market:
     category: str
     ref_price: Decimal  # paper/synthetic anchor only
     min_notional: Decimal = Decimal("10")
+    venue_symbol: str | None = None  # broker name when not BASE+QUOTE (e.g. US30)
 
     @property
     def base(self) -> str:
@@ -65,8 +66,9 @@ class Market:
         }
 
 
-def _m(symbol: str, name: str, category: str, price: str, min_notional: str = "10") -> Market:
-    return Market(symbol, name, category, Decimal(price), Decimal(min_notional))
+def _m(symbol: str, name: str, category: str, price: str, min_notional: str = "10",
+       venue_symbol: str | None = None) -> Market:
+    return Market(symbol, name, category, Decimal(price), Decimal(min_notional), venue_symbol)
 
 
 # --- Crypto vs USDT (Binance spot; also used for paper) ---------------------
@@ -168,6 +170,25 @@ _FOREX = [
     _m("EUR/ZAR", "Euro / Rand", "Forex", "19.5", "1"),
 ]
 
+# --- MetaTrader 4/5 via MetaApi: forex, metals, energy, indices (CFDs) -------
+# USD-quoted only: P&L lands in the quote currency and the wallet is USD.
+# Broker symbol names vary; users set a suffix (e.g. ".m") on their credential.
+_METATRADER = [
+    _m("EUR/USD", "Euro / US Dollar", "Forex", "1.08", "1"),
+    _m("GBP/USD", "Pound / US Dollar", "Forex", "1.27", "1"),
+    _m("AUD/USD", "Australian Dollar / US Dollar", "Forex", "0.66", "1"),
+    _m("NZD/USD", "NZ Dollar / US Dollar", "Forex", "0.6", "1"),
+    _m("XAU/USD", "Gold (spot)", "Metals", "3300", "1"),
+    _m("XAG/USD", "Silver (spot)", "Metals", "38", "1"),
+    _m("WTI/USD", "US crude oil (WTI)", "Energy", "70", "1", venue_symbol="USOIL"),
+    _m("BRENT/USD", "Brent crude oil", "Energy", "74", "1", venue_symbol="UKOIL"),
+    _m("US30/USD", "Dow Jones 30", "Indices", "44000", "1", venue_symbol="US30"),
+    _m("NAS100/USD", "Nasdaq 100", "Indices", "21000", "1", venue_symbol="NAS100"),
+    _m("SPX500/USD", "S&P 500", "Indices", "6000", "1", venue_symbol="US500"),
+    _m("BTC/USD", "Bitcoin (CFD)", "Crypto CFDs", "90000", "1"),
+    _m("ETH/USD", "Ethereum (CFD)", "Crypto CFDs", "3200", "1"),
+]
+
 CATALOGUE: dict[str, list[Market]] = {
     "paper": _CRYPTO_USDT,
     "binance": _CRYPTO_USDT,
@@ -175,17 +196,21 @@ CATALOGUE: dict[str, list[Market]] = {
     "luno": _CRYPTO_ZAR,
     "alpaca": _US_STOCKS + _US_ETFS + _INVERSE_ETFS + _CRYPTO_USD,
     "ibkr": _US_STOCKS + _US_ETFS + _INVERSE_ETFS + _FOREX,
+    "metatrader": _METATRADER,
 }
 
 # Venues where bots may hold negative positions (short) and use leverage.
-SHORT_VENUES = {"binance_futures", "paper"}
-LEVERAGE_VENUES = {"binance_futures"}
+SHORT_VENUES = {"binance_futures", "paper", "metatrader"}
+LEVERAGE_VENUES = {"binance_futures", "metatrader"}
+# Venues whose market data needs the user's own credentials (no public feed).
+CREDENTIAL_DATA_VENUES = {"metatrader"}
 MAX_LEVERAGE = 5
 
 VENUE_LABELS = {
     "paper": "Paper (synthetic)",
     "binance": "Binance (shadow data)",
     "binance_futures": "Binance futures (long & short)",
+    "metatrader": "MetaTrader 4/5 (forex, gold, indices)",
     "luno": "Luno (ZAR)",
     "alpaca": "Alpaca (US stocks & ETFs)",
     "ibkr": "Interactive Brokers",

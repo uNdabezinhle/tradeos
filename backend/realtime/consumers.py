@@ -97,7 +97,7 @@ class FeedConsumer(AsyncJsonWebsocketConsumer):
         failures = 0
         while True:
             try:
-                quote = await fetch_quote(bot.venue, bot.symbol)
+                quote = await fetch_quote(bot.venue, bot.symbol, bot.owner_id)
                 failures = 0
                 await self.send_json({"type": "market.quote", "bot_id": str(bot.id), **quote})
             except asyncio.CancelledError:
@@ -122,7 +122,7 @@ class FeedConsumer(AsyncJsonWebsocketConsumer):
     async def _snapshot(self, bot) -> dict:
         data = await _db_snapshot(bot)
         try:
-            data["candles"] = await fetch_candles(bot.venue, bot.symbol, bot.interval)
+            data["candles"] = await fetch_candles(bot.venue, bot.symbol, bot.interval, bot.owner_id)
         except Exception as exc:
             logger.info("Snapshot candles failed for %s: %s", bot.symbol, exc)
             data["candles"] = []
@@ -214,18 +214,28 @@ async def _close(adapter) -> None:
         await aclose()
 
 
-async def fetch_quote(venue: str, symbol: str) -> dict:
+async def _adapter(venue: str, owner_id):
+    from asgiref.sync import sync_to_async
+
+    from bots.venues import data_adapter
+
+    return await sync_to_async(data_adapter)(venue, owner_id)
+
+
+async def fetch_quote(venue: str, symbol: str, owner_id=None) -> dict:
     """Public quote, cached for a moment so concurrent viewers share it."""
     from asgiref.sync import sync_to_async
     from django.core.cache import cache
 
-    from brokers.registry import build_adapter
+    from brokers.markets import CREDENTIAL_DATA_VENUES
 
-    key = f"live-quote:{venue}:{symbol}"
+    # Broker-specific feeds (MetaTrader) are per user; public feeds are shared.
+    scope = f":{owner_id}" if venue in CREDENTIAL_DATA_VENUES else ""
+    key = f"live-quote:{venue}:{symbol}{scope}"
     cached = await sync_to_async(cache.get)(key)
     if cached:
         return cached
-    adapter = build_adapter(venue, "shadow")
+    adapter = await _adapter(venue, owner_id)
     try:
         quote = await adapter.get_quote(symbol)
     finally:
@@ -241,13 +251,12 @@ async def fetch_quote(venue: str, symbol: str) -> dict:
     return data
 
 
-async def fetch_candles(venue: str, symbol: str, interval: str) -> list[dict]:
+async def fetch_candles(venue: str, symbol: str, interval: str, owner_id=None) -> list[dict]:
     import time
 
     from bots.tasks import INTERVAL_SECONDS
-    from brokers.registry import build_adapter
 
-    adapter = build_adapter(venue, "shadow")
+    adapter = await _adapter(venue, owner_id)
     try:
         candles = await adapter.get_candles(symbol, interval, limit=SNAPSHOT_CANDLES)
     finally:

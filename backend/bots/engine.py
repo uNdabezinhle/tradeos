@@ -399,7 +399,9 @@ def _run_tick(bot_id) -> dict[str, Any]:
 def _build_adapter_for_bot(bot: Bot):
     """Resolve adapter; for LIVE, decrypt credentials after gates."""
     if bot.execution_mode != Bot.ExecutionMode.LIVE:
-        return build_adapter(bot.venue, bot.execution_mode)
+        from bots.venues import data_adapter
+
+        return data_adapter(bot.venue, bot.owner_id, bot.execution_mode)
 
     from accounts.crypto import decrypt_credentials
     from bots.live_gates import assert_live_bot_ready
@@ -415,6 +417,7 @@ def _build_adapter_for_bot(bot: Bot):
         "live",
         api_key=secrets["api_key"],
         api_secret=secrets["api_secret"],
+        extra=secrets.get("extra"),
     )
 
 

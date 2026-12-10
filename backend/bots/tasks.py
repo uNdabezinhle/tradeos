@@ -101,9 +101,13 @@ def _load_candles(payload: dict):
 
     import asyncio
 
-    from brokers.registry import build_adapter
+    from bots.venues import data_adapter
 
-    adapter = build_adapter(payload.get("venue", "binance"), "shadow")
+    try:
+        adapter = data_adapter(payload.get("venue", "binance"), payload.get("owner_id"))
+    except Exception as exc:  # e.g. MetaTrader not connected
+        logger.warning("Venue unavailable (%s); falling back to synthetic", exc)
+        return synthetic()
 
     async def _fetch():
         try:
