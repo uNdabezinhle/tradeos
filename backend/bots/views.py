@@ -99,10 +99,6 @@ class BotViewSet(viewsets.ModelViewSet):
             blockers.append(str(exc))
         if bot.venue == "paper":
             blockers.append("Paper bots have no real exchange; recreate it on a real venue.")
-        if bot.venue == "binance_futures":
-            blockers.append(
-                "Live futures execution isn't available yet; this bot keeps trading on the demo wallet."
-            )
         pos = bot.positions.filter(symbol=bot.symbol).first()
         if pos is not None and pos.quantity != 0:
             blockers.append("Close the demo position first (liquidate or wait for an exit).")

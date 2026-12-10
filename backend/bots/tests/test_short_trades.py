@@ -18,8 +18,8 @@ from bots.engine import liquidate_bot_sync, run_tick_sync
 from bots.models import Bot, Position, Trade
 from bots.risk import Intent, RiskContext, RiskManager, Signal, decide, flip_after_exit
 from bots.strategies import Candle, get_strategy
-from brokers.base import BrokerError, Quote
 from brokers.base import Candle as VenueCandle
+from brokers.base import Quote
 from brokers.paper import PaperBroker
 from brokers.registry import build_adapter
 from wallet.services import allocate_to_bot, seed_cash
@@ -330,12 +330,13 @@ def test_futures_venue_wiring():
     asyncio.run(a.aclose())
 
 
-def test_live_futures_not_available(settings):
+def test_live_futures_builds_signed_adapter(settings):
     settings.LIVE_TRADING_ENABLED = True
     settings.LEGAL_LIVE_APPROVED = True
-    with pytest.raises(BrokerError) as e:
-        build_adapter("binance_futures", "live")
-    assert e.value.code == "futures_live_unavailable"
+    a = build_adapter("binance_futures", "live", api_key="k", api_secret="s",
+                      leverage=D("3"), stop_loss_pct=D("5"))
+    assert a.venue == "binance_futures" and a.leverage == 3
+    assert a.base_url.endswith("binancefuture.com")
 
 
 def test_markets_lists_perps_and_inverse_etfs(client):
@@ -345,3 +346,63 @@ def test_markets_lists_perps_and_inverse_etfs(client):
     alp = client.get("/api/v1/markets/?venue=alpaca").data
     assert {"SH/USD", "PSQ/USD"} <= {m["symbol"] for m in alp["markets"]}
     assert alp["supports_short"] is False
+
+
+class _LiveFuturesFake(PaperBroker):
+    supports_reduce_only = True
+
+    def __init__(self, venue_qty, close_fill):
+        super().__init__()
+        self.venue_qty, self.close_fill, self.orders = venue_qty, close_fill, []
+
+    async def position_amount(self, symbol):
+        return self.venue_qty
+
+    async def last_close_fill(self, symbol, local_qty):
+        return self.close_fill
+
+    async def place_order(self, **kw):
+        self.orders.append(kw)
+        return await super().place_order(**{k: v for k, v in kw.items() if k != "reduce_only"})
+
+
+@pytest.mark.django_db
+def test_live_tick_books_an_exchange_stop_before_deciding(short_bot):
+    from brokers.base import OrderResult, OrderSide
+
+    Bot.objects.filter(pk=short_bot.pk).update(execution_mode=Bot.ExecutionMode.LIVE)
+    short_bot.refresh_from_db()
+    Position.objects.create(bot=short_bot, symbol="BTC/USDT", quantity=D("-0.01"),
+                            average_entry=D("90000"))
+    stop = OrderResult(client_order_id="exchange-close-9", venue_order_id="9", symbol="BTC/USDT",
+                       side=OrderSide.BUY, quantity=D("0.01"), price=D("94500"), fee=D("0.4"),
+                       fee_asset="USDT", status="filled")
+    fake = _LiveFuturesFake(D("0"), stop)
+    # The strategy still says "cover": without the sync this would BUY and open a long.
+    _tick(short_bot, Signal(Intent.HOLD), Signal(Intent.EXIT_SHORT, reason="bull"), fake)
+    pos = Position.objects.get(bot=short_bot)
+    assert pos.quantity == 0 and pos.realised_pnl < 0  # stopped out at a loss
+    assert Trade.objects.filter(bot=short_bot, client_order_id="exchange-close-9").exists()
+    assert fake.orders == []
+
+
+@pytest.mark.django_db
+def test_live_tick_stops_bot_when_close_cannot_be_found(short_bot):
+    Bot.objects.filter(pk=short_bot.pk).update(execution_mode=Bot.ExecutionMode.LIVE)
+    short_bot.refresh_from_db()
+    Position.objects.create(bot=short_bot, symbol="BTC/USDT", quantity=D("-0.01"),
+                            average_entry=D("90000"))
+    r = _tick(short_bot, Signal(Intent.HOLD), Signal(Intent.HOLD), _LiveFuturesFake(D("0"), None))
+    short_bot.refresh_from_db()
+    assert r["error"] == "position_mismatch" and short_bot.status == Bot.Status.ERROR
+
+
+@pytest.mark.django_db
+def test_live_exits_are_sent_reduce_only(short_bot):
+    Bot.objects.filter(pk=short_bot.pk).update(execution_mode=Bot.ExecutionMode.LIVE)
+    short_bot.refresh_from_db()
+    Position.objects.create(bot=short_bot, symbol="BTC/USDT", quantity=D("-0.01"),
+                            average_entry=D("90000"))
+    fake = _LiveFuturesFake(D("-0.01"), None)
+    _tick(short_bot, Signal(Intent.HOLD), Signal(Intent.EXIT_SHORT, reason="bull"), fake)
+    assert fake.orders and fake.orders[0]["reduce_only"] is True

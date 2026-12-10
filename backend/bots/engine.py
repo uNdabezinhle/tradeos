@@ -73,6 +73,36 @@ ORDER_SIDE = {
 FUNDING_PERIOD_SECONDS = 8 * 3600
 
 
+def _sync_exchange_closes(bot: Bot, pos: Position, adapter) -> dict[str, Any] | None:
+    """Book a position the exchange closed on its own (our protective stop, or a
+    liquidation) before deciding anything, so an "exit" can't open a reverse
+    position. Returns a result dict to stop the tick when the books can't be
+    squared automatically."""
+    if pos.quantity == 0:
+        return None
+    try:
+        venue_qty = _await(adapter, adapter.position_amount(bot.symbol))
+    except BrokerError as exc:
+        logger.warning("Position check failed for %s: %s", bot.id, exc)
+        return None
+    if venue_qty != 0:
+        return None
+    try:
+        fill = _await(adapter, adapter.last_close_fill(bot.symbol, pos.quantity))
+    except BrokerError:
+        fill = None
+    if fill is None:
+        bot.status = Bot.Status.ERROR
+        bot.last_error = (
+            "The exchange shows no open position but TRADΞOS does, and the closing trade "
+            "couldn't be found. Bot stopped for review."
+        )
+        bot.save(update_fields=["status", "last_error", "updated_at"])
+        return {"ok": False, "error": "position_mismatch"}
+    _apply_fill(bot, pos, fill, "Exchange-side stop filled on the venue")
+    return None
+
+
 def _apply_funding(bot: Bot, pos: Position, adapter, mark: Decimal) -> Decimal:
     """Simulated perpetual funding since the last tick (shadow futures only).
 
@@ -270,6 +300,11 @@ def _run_tick(bot_id) -> dict[str, Any]:
     mark = quote.mid
     candle_ts = candles[-1].ts
     pos = _position_for(bot)
+    if bot.execution_mode == Bot.ExecutionMode.LIVE and hasattr(adapter, "position_amount"):
+        synced = _sync_exchange_closes(bot, pos, adapter)
+        if synced is not None:
+            return synced
+        pos = _position_for(bot)
     funding = _apply_funding(bot, pos, adapter, mark)
     if funding:
         pos = _position_for(bot)
@@ -347,6 +382,9 @@ def _run_tick(bot_id) -> dict[str, Any]:
 
         coid = client_order_id(bot.id, decision.intent.value, candle_ts)
         try:
+            extra = {}
+            if getattr(adapter, "supports_reduce_only", False):
+                extra["reduce_only"] = decision.intent not in ENTRY_INTENTS
             order = _await(
                 adapter,
                 adapter.place_order(
@@ -354,6 +392,7 @@ def _run_tick(bot_id) -> dict[str, Any]:
                     side=ORDER_SIDE[decision.intent],
                     quantity=quantity,
                     client_order_id=coid,
+                    **extra,
                 ),
             )
         except BrokerError as exc:
@@ -418,6 +457,8 @@ def _build_adapter_for_bot(bot: Bot):
         api_key=secrets["api_key"],
         api_secret=secrets["api_secret"],
         extra=secrets.get("extra"),
+        leverage=bot.leverage,
+        stop_loss_pct=bot.stop_loss_pct,
     )
 
 
