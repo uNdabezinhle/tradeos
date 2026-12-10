@@ -210,3 +210,30 @@ def test_engine_tick_publishes_rich_frame(monkeypatch):
     assert float(frame["mark"]) > 0
     assert frame["intent"] in {"hold", "enter_long", "exit_long"}
     assert "reason" in frame and "candle_ts" in frame and frame["ts"] > 0
+
+
+def test_live_fetches_close_the_adapter_client(settings):
+    """Each quote/candle fetch builds an adapter; its HTTP client must be released."""
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from realtime import consumers
+
+    settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    closed = []
+
+    class FakeAdapter:
+        async def get_quote(self, symbol):
+            return SimpleNamespace(bid=1, ask=3, mid=2, ts=0)
+
+        async def get_candles(self, symbol, interval, limit=200):
+            return []
+
+        async def aclose(self):
+            closed.append(True)
+
+    with patch("brokers.registry.build_adapter", return_value=FakeAdapter()):
+        asyncio.run(consumers.fetch_quote("binance", "LEAK/USDT"))
+        asyncio.run(consumers.fetch_candles("binance", "LEAK/USDT", "1m"))
+    assert len(closed) == 2
