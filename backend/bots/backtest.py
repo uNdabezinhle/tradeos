@@ -12,7 +12,15 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 
-from bots.risk import Intent, RiskContext, RiskManager, Signal
+from bots.risk import (
+    ENTRY_INTENTS,
+    Intent,
+    RiskContext,
+    RiskManager,
+    Signal,
+    decide,
+    flip_after_exit,
+)
 from bots.strategies import Candle as StrategyCandle
 from bots.strategies import get_strategy
 from brokers.base import Candle, Quote
@@ -83,9 +91,16 @@ def run_backtest(
     max_drawdown_pct: Decimal = Decimal("20"),
     fee_rate: Decimal = Decimal("0.001"),
     trade_start: int = 0,
+    allow_short: bool = False,
+    leverage: Decimal = Decimal("1"),
+    funding_rate_8h: Decimal = Decimal("0"),
 ) -> BacktestResult:
     """Simulate ``candles``. Bars before ``trade_start`` are history only: the
-    strategy sees them (indicator warm-up) but nothing trades or is measured."""
+    strategy sees them (indicator warm-up) but nothing trades or is measured.
+
+    ``allow_short`` lets strategies that support it open shorts; ``leverage``
+    scales the position cap; ``funding_rate_8h`` charges perpetual funding on
+    open positions each bar (longs pay, shorts receive when positive)."""
     if len(candles) < 5:
         raise ValueError("Need at least 5 candles for a backtest")
     if not 0 <= trade_start < len(candles) - 1:
@@ -95,8 +110,10 @@ def run_backtest(
     params = strategy.validate_params(strategy_params or {})
     risk = RiskManager()
 
-    cash = allocation
-    qty = Decimal("0")
+    allow_short = bool(allow_short and strategy.supports_short)
+    leverage = max(Decimal(str(leverage)), Decimal("1"))
+    realised = Decimal("0")  # fees and funding included
+    qty = Decimal("0")  # negative = short
     avg_entry = Decimal("0")
     peak = allocation
     equity_curve: list[dict[str, Any]] = []
@@ -106,8 +123,14 @@ def run_backtest(
     wins = 0
     losses = 0
     fees_paid = Decimal("0")
+    funding_paid = Decimal("0")
+    short_entries = 0
 
     strat_all = _to_strategy_candles(candles)
+
+    def equity_at(mark: Decimal) -> Decimal:
+        unrealised = (mark - avg_entry) * qty if qty != 0 else Decimal("0")
+        return allocation + realised + unrealised
 
     for i in range(trade_start, len(candles)):
         window = strat_all[: i + 1]
@@ -115,12 +138,18 @@ def run_backtest(
         mark = c.close
         quote = _quote_from_candle(symbol, c)
 
-        equity = cash + qty * mark
+        if funding_rate_8h and qty != 0 and i > 0:
+            bar_s = Decimal(max(c.ts - candles[i - 1].ts, 0))
+            funding = -(qty * mark) * funding_rate_8h * bar_s / Decimal(8 * 3600)
+            realised += funding
+            funding_paid -= funding
+
+        equity = equity_at(mark)
         peak = max(peak, equity)
 
         ctx = RiskContext(
             allocation=allocation,
-            cash=cash,
+            cash=allocation + realised,
             position_quantity=qty,
             average_entry=avg_entry,
             mark_price=mark,
@@ -130,63 +159,78 @@ def run_backtest(
             stop_loss_pct=stop_loss_pct,
             take_profit_pct=take_profit_pct,
             max_drawdown_pct=max_drawdown_pct,
+            leverage=leverage,
         )
         signal: Signal = strategy.evaluate(window, params)
-        decision = risk.evaluate(ctx, signal)
+        short_signal = (
+            strategy.evaluate_short(window, params) if allow_short else None
+        )
+        decision = decide(risk, ctx, signal, short_signal, allow_short)
 
         # Adds to an open position are allowed, exactly like the shadow engine:
         # RiskManager caps total deployment via max_position_pct headroom.
-        if decision.allowed and decision.intent == Intent.ENTER_LONG:
-            notional = allocation * decision.size_pct
-            if notional > 0 and mark > 0:
+        for _ in range(2):  # an exit may flip into the opposite side, like the engine
+            if not decision.allowed or decision.intent == Intent.HOLD:
+                break
+            if decision.intent in ENTRY_INTENTS:
+                short = decision.intent == Intent.ENTER_SHORT
+                notional = allocation * decision.size_pct
+                if notional <= 0 or mark <= 0:
+                    break
                 order_qty = notional / mark
-                fill_price, fee = _paper_fill("buy", quote, order_qty, fee_rate)
-                cost = order_qty * fill_price + fee
-                if cost <= cash:
-                    cash -= cost
-                    new_qty = qty + order_qty
-                    avg_entry = (avg_entry * qty + fill_price * order_qty) / new_qty
-                    qty = new_qty
-                    fees_paid += fee
-                    equity = cash + qty * mark
-                    trade_rows.append(
-                        BacktestTrade(
-                            side="buy",
-                            quantity=order_qty,
-                            price=fill_price,
-                            fee=fee,
-                            reason=decision.reason,
-                            ts=c.ts,
-                            equity_after=equity,
-                        )
-                    )
-
-        elif decision.allowed and decision.intent == Intent.EXIT_LONG and qty > 0:
-            fill_price, fee = _paper_fill("sell", quote, qty, fee_rate)
-            proceeds = qty * fill_price - fee
-            pnl = (fill_price - avg_entry) * qty - fee
+                side = "sell" if short else "buy"
+                fill_price, fee = _paper_fill(side, quote, order_qty, fee_rate)
+                if not short and leverage == 1:
+                    cash_free = allocation + realised - qty * avg_entry
+                    if order_qty * fill_price + fee > cash_free:
+                        break
+                signed = -order_qty if short else order_qty
+                new_qty = qty + signed
+                avg_entry = (avg_entry * abs(qty) + fill_price * order_qty) / abs(new_qty)
+                qty = new_qty
+                realised -= fee
+                fees_paid += fee
+                short_entries += 1 if short else 0
+                trade_rows.append(BacktestTrade(
+                    side=side, quantity=order_qty, price=fill_price, fee=fee,
+                    reason=decision.reason, ts=c.ts, equity_after=equity_at(mark),
+                ))
+                break
+            # exits
+            if (decision.intent == Intent.EXIT_LONG and qty <= 0) or (
+                decision.intent == Intent.EXIT_SHORT and qty >= 0
+            ):
+                break
+            short = qty < 0
+            close_qty = abs(qty)
+            side = "buy" if short else "sell"
+            fill_price, fee = _paper_fill(side, quote, close_qty, fee_rate)
+            direction = Decimal("-1") if short else Decimal("1")
+            gross = (fill_price - avg_entry) * close_qty * direction
+            pnl = gross - fee
             if pnl >= 0:
                 wins += 1
             else:
                 losses += 1
-            cash += proceeds
+            realised += pnl
             fees_paid += fee
-            trade_rows.append(
-                BacktestTrade(
-                    side="sell",
-                    quantity=qty,
-                    price=fill_price,
-                    fee=fee,
-                    reason=decision.reason,
-                    ts=c.ts,
-                    equity_after=cash,
-                )
-            )
             qty = Decimal("0")
             avg_entry = Decimal("0")
-            equity = cash
+            trade_rows.append(BacktestTrade(
+                side=side, quantity=close_qty, price=fill_price, fee=fee,
+                reason=decision.reason, ts=c.ts, equity_after=equity_at(mark),
+            ))
+            if decision.override or not flip_after_exit(
+                decision.intent, signal, short_signal, allow_short
+            ):
+                break
+            ctx.position_quantity = qty
+            ctx.average_entry = avg_entry
+            ctx.equity = equity_at(mark)
+            ctx.cash = allocation + realised
+            decision = decide(risk, ctx, signal, short_signal, allow_short)
 
-        equity = cash + (qty * mark if qty > 0 else Decimal("0"))
+        equity = equity_at(mark)
         peak = max(peak, equity)
         eq_f = float(equity)
         if prev_equity > 0:
@@ -235,6 +279,10 @@ def run_backtest(
             "win_rate_pct": str(win_rate.quantize(Decimal("0.01"))),
             "trades": len(trade_rows),
             "fees_paid": str(fees_paid.quantize(Decimal("0.01"))),
+            "funding_paid": str(funding_paid.quantize(Decimal("0.01"))),
+            "short_entries": short_entries,
+            "allow_short": allow_short,
+            "leverage": str(leverage),
             "final_equity": str(final_equity),
         },
         equity_curve=equity_curve,

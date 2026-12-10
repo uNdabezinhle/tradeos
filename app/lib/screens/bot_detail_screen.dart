@@ -289,6 +289,13 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
     }
   }
 
+  String _direction(Map<String, dynamic> b) {
+    final q = double.tryParse('${b['position_quantity']}') ?? 0;
+    if (q > 0) return 'LONG';
+    if (q < 0) return 'SHORT';
+    return 'FLAT';
+  }
+
   @override
   Widget build(BuildContext context) {
     final b = bot ?? {};
@@ -357,9 +364,22 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Position ${b['position_quantity']} · Realised ${b['realised_pnl']}',
+                            '${_direction(b)} · Position ${b['position_quantity']} · '
+                            'Realised ${b['realised_pnl']}',
                             style: tabular(const TextStyle(color: TradeosColors.textMuted)),
                           ),
+                          if (b['allow_short'] == true || '${b['leverage']}' != '1.00')
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                [
+                                  if (b['allow_short'] == true) 'Long & short',
+                                  if ('${b['leverage']}' != '1.00' && b['leverage'] != null)
+                                    '${double.tryParse('${b['leverage']}')?.toStringAsFixed(0)}x leverage',
+                                ].join(' · '),
+                                style: const TextStyle(fontSize: 12, color: TradeosColors.warning),
+                              ),
+                            ),
                         ],
                       ),
                     ),

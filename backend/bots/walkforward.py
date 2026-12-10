@@ -109,6 +109,9 @@ def run_walk_forward(
     stop_loss_pct: Decimal | None = Decimal("5"),
     take_profit_pct: Decimal | None = None,
     max_drawdown_pct: Decimal = Decimal("20"),
+    allow_short: bool = False,
+    leverage: Decimal = Decimal("1"),
+    funding_rate_8h: Decimal = Decimal("0"),
 ) -> dict[str, Any]:
     if objective not in OBJECTIVES:
         raise ValueError(f"objective must be one of {sorted(OBJECTIVES)}")
@@ -128,6 +131,9 @@ def run_walk_forward(
         "stop_loss_pct": stop_loss_pct,
         "take_profit_pct": take_profit_pct,
         "max_drawdown_pct": max_drawdown_pct,
+        "allow_short": allow_short,
+        "leverage": leverage,
+        "funding_rate_8h": funding_rate_8h,
     }
 
     def _run(params: dict[str, Any], end: int, start: int):

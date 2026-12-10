@@ -32,7 +32,15 @@ DEFAULT_CRITERIA: dict[str, Any] = {
     "max_drawdown_pct": 10,
     "beat_buy_and_hold": True,
     "live_max_drawdown_pct": 5,  # probation: demote past this
+    "live_max_drawdown_pct_leveraged": 3,  # tighter for shorts / leverage
 }
+
+
+def probation_limit(bot: Bot) -> Decimal:
+    c = criteria()
+    two_way = bot.allow_short or (bot.leverage or Decimal("1")) > 1
+    key = "live_max_drawdown_pct_leveraged" if two_way else "live_max_drawdown_pct"
+    return Decimal(str(c[key]))
 
 
 def criteria() -> dict[str, Any]:
@@ -43,26 +51,12 @@ def demo_window_start(bot: Bot):
     return bot.demo_since or bot.created_at
 
 
-def _closed_trip_pnls(trades: list[Trade]) -> list[Decimal]:
-    """PnL (fees included) of each flat→flat round trip, in order."""
-    pnls: list[Decimal] = []
-    qty = cost = pnl = ZERO
-    for t in trades:
-        if t.side == Trade.Side.BUY:
-            if qty == 0:
-                pnl = ZERO
-            qty += t.quantity
-            cost += t.quantity * t.price + t.fee
-        elif qty > 0:
-            sell_qty = min(qty, t.quantity)
-            basis = cost * (sell_qty / qty)
-            pnl += sell_qty * t.price - t.fee - basis
-            cost -= basis
-            qty -= sell_qty
-            if qty == 0:
-                pnls.append(pnl)
-                cost = ZERO
-    return pnls
+def _closed_trip_pnls(trades: list[Trade], shorts: bool = False) -> list[Decimal]:
+    """PnL (fees included) of each flat→flat round trip, long or short."""
+    from bots.analytics import round_trips
+
+    trips, _ = round_trips(trades, shorts=shorts)
+    return [t.pnl for t in trips]
 
 
 def _max_drawdown_pct(equities: list[Decimal]) -> Decimal:
@@ -85,7 +79,7 @@ def demo_metrics(bot: Bot) -> dict[str, Any]:
     snaps = list(
         EquitySnapshot.objects.filter(bot=bot, taken_at__gte=since).order_by("taken_at")
     )
-    pnls = _closed_trip_pnls(trades)
+    pnls = _closed_trip_pnls(trades, shorts=bot.allow_short)
     wins = sum((p for p in pnls if p > 0), ZERO)
     losses = -sum((p for p in pnls if p < 0), ZERO)
     if losses > 0:
@@ -167,6 +161,20 @@ def evaluate(bot: Bot) -> dict[str, Any]:
                 "passed": bh is not None and m["net_return_pct"] > bh,
             }
         )
+    leverage = bot.leverage or Decimal("1")
+    if bot.allow_short or leverage > 1:
+        guard_hits = Trade.objects.filter(
+            bot=bot, executed_at__gte=demo_window_start(bot),
+            signal_reason__startswith="Liquidation guard",
+        ).count()
+        checks.append(
+            {
+                "key": "liquidation_guard",
+                "label": "Never came close to liquidation in demo",
+                "actual": "never" if guard_hits == 0 else f"{guard_hits} time(s)",
+                "passed": guard_hits == 0,
+            }
+        )
     passed = sum(1 for ch in checks if ch["passed"])
     return {
         "bot_id": str(bot.id),
@@ -181,7 +189,7 @@ def evaluate(bot: Bot) -> dict[str, Any]:
         "graduated_at": bot.graduated_at.isoformat() if bot.graduated_at else None,
         "demoted_at": bot.demoted_at.isoformat() if bot.demoted_at else None,
         "demotion_reason": bot.demotion_reason or None,
-        "live_max_drawdown_pct": c["live_max_drawdown_pct"],
+        "live_max_drawdown_pct": str(probation_limit(bot)),
         "disclaimer": (
             "Past demo results do not guarantee future profit. Passing these checks "
             "only means the bot has shown an edge after fees in demo."
@@ -226,7 +234,7 @@ def check_live_probation(bot_id) -> dict[str, Any] | None:
         return None
     if bot.execution_mode != Bot.ExecutionMode.LIVE or not bot.graduated_at:
         return None
-    limit = Decimal(str(criteria()["live_max_drawdown_pct"]))
+    limit = probation_limit(bot)
     dd = live_drawdown_pct(bot)
     if dd <= limit:
         return None

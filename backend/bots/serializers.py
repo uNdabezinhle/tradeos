@@ -59,6 +59,8 @@ class BotSerializer(serializers.ModelSerializer):
             "max_daily_loss_pct",
             "max_drawdown_pct",
             "execution_mode",
+            "allow_short",
+            "leverage",
             "acknowledge_live_risk",
             "status",
             "last_error",
@@ -110,7 +112,7 @@ class BotSerializer(serializers.ModelSerializer):
 
     def get_unrealised_pnl(self, obj):
         pos = self._pos(obj)
-        if not pos or pos.quantity <= 0 or pos.average_entry <= 0:
+        if not pos or pos.quantity == 0 or pos.average_entry <= 0:
             return "0"
         mark = self._mark_price(obj)
         if mark is None:
@@ -176,6 +178,8 @@ class BotSerializer(serializers.ModelSerializer):
             except ValueError as exc:
                 raise serializers.ValidationError({"strategy_params": [str(exc)]}) from exc
 
+        self._validate_two_way(attrs, strategy_key)
+
         # Tier limits
         user = self.context["request"].user
         venue = attrs.get("venue", getattr(self.instance, "venue", "paper") if self.instance else "paper")
@@ -187,6 +191,47 @@ class BotSerializer(serializers.ModelSerializer):
             except TierLimitError as exc:
                 raise serializers.ValidationError({"detail": [str(exc)]}) from exc
         return attrs
+
+    def _validate_two_way(self, attrs, strategy_key):
+        """Shorts and leverage only where the venue supports them, with a
+        stop-loss that fires before the liquidation guard."""
+        from bots.risk import LIQUIDATION_GUARD_SHARE
+        from brokers.markets import LEVERAGE_VENUES, MAX_LEVERAGE, SHORT_VENUES
+
+        inst = self.instance
+
+        def cur(name, default=None):
+            return attrs.get(name, getattr(inst, name, default) if inst else default)
+
+        venue = cur("venue", "paper")
+        allow_short = bool(cur("allow_short", False))
+        leverage = Decimal(str(cur("leverage", Decimal("1")) or "1"))
+        stop = cur("stop_loss_pct", Decimal("5"))
+        errors = {}
+        if allow_short and venue not in SHORT_VENUES:
+            errors["allow_short"] = [
+                f"Short trades need a futures venue ({', '.join(sorted(SHORT_VENUES))}); "
+                f"spot '{venue}' can only sell what the bot owns."
+            ]
+        if allow_short and strategy_key:
+            if not get_strategy(strategy_key).supports_short:
+                errors["allow_short"] = [f"Strategy '{strategy_key}' doesn't trade short."]
+        if leverage < 1 or leverage > MAX_LEVERAGE:
+            errors["leverage"] = [f"Leverage must be between 1 and {MAX_LEVERAGE}."]
+        elif leverage > 1 and venue not in LEVERAGE_VENUES:
+            errors["leverage"] = ["Leverage is only available on futures venues."]
+        if (allow_short or leverage > 1) and not errors:
+            if stop is None:
+                errors["stop_loss_pct"] = ["A stop-loss is required for short or leveraged bots."]
+            else:
+                guard = LIQUIDATION_GUARD_SHARE * Decimal("100") / leverage
+                if Decimal(str(stop)) >= guard:
+                    errors["stop_loss_pct"] = [
+                        f"At {leverage}x the stop-loss must be below {guard:.2f}% "
+                        "so it fires before the liquidation guard."
+                    ]
+        if errors:
+            raise serializers.ValidationError(errors)
 
     def create(self, validated_data):
         validated_data.pop("acknowledge_live_risk", None)

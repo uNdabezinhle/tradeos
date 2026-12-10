@@ -16,6 +16,16 @@ class Intent(StrEnum):
     HOLD = "hold"
     ENTER_LONG = "enter_long"
     EXIT_LONG = "exit_long"
+    ENTER_SHORT = "enter_short"
+    EXIT_SHORT = "exit_short"
+
+
+ENTRY_INTENTS = (Intent.ENTER_LONG, Intent.ENTER_SHORT)
+EXIT_INTENTS = (Intent.EXIT_LONG, Intent.EXIT_SHORT)
+
+# Force an exit once a leveraged position has lost this share of the move that
+# would liquidate it (100% / leverage), well before the exchange would.
+LIQUIDATION_GUARD_SHARE = Decimal("0.8")
 
 
 @dataclass(frozen=True)
@@ -47,6 +57,7 @@ class RiskContext:
     stop_loss_pct: Decimal | None
     take_profit_pct: Decimal | None
     max_drawdown_pct: Decimal | None
+    leverage: Decimal = Decimal("1")
 
 
 class RiskManager:
@@ -55,17 +66,35 @@ class RiskManager:
     def forced_exit(self, ctx: RiskContext) -> RiskDecision | None:
         """
         Evaluate protective exits BEFORE the strategy votes (tick ordering).
-        Stop-loss and take-profit override the strategy (FR-042).
+        Stop-loss, take-profit and the liquidation guard override the strategy
+        (FR-042). Works for longs (quantity > 0) and shorts (quantity < 0).
         """
-        if ctx.position_quantity <= 0 or ctx.average_entry <= 0:
+        if ctx.position_quantity == 0 or ctx.average_entry <= 0:
             return None
 
-        pnl_pct = (ctx.mark_price - ctx.average_entry) / ctx.average_entry * Decimal("100")
+        short = ctx.position_quantity < 0
+        exit_intent = Intent.EXIT_SHORT if short else Intent.EXIT_LONG
+        move_pct = (ctx.mark_price - ctx.average_entry) / ctx.average_entry * Decimal("100")
+        pnl_pct = -move_pct if short else move_pct  # price move in the position's favour
 
+        leverage = max(ctx.leverage or Decimal("1"), Decimal("1"))
+        if leverage > 1:
+            guard = LIQUIDATION_GUARD_SHARE * Decimal("100") / leverage
+            if pnl_pct <= -guard:
+                return RiskDecision(
+                    allowed=True,
+                    intent=exit_intent,
+                    reason=(
+                        f"Liquidation guard at {pnl_pct:.4f}% "
+                        f"({leverage}x liquidates near {-(Decimal('100') / leverage):.2f}%)"
+                    ),
+                    size_pct=Decimal("1"),
+                    override=True,
+                )
         if ctx.stop_loss_pct is not None and pnl_pct <= -abs(ctx.stop_loss_pct):
             return RiskDecision(
                 allowed=True,
-                intent=Intent.EXIT_LONG,
+                intent=exit_intent,
                 reason=f"Stop-loss triggered at {pnl_pct:.4f}% (limit {-abs(ctx.stop_loss_pct)}%)",
                 size_pct=Decimal("1"),
                 override=True,
@@ -73,7 +102,7 @@ class RiskManager:
         if ctx.take_profit_pct is not None and pnl_pct >= abs(ctx.take_profit_pct):
             return RiskDecision(
                 allowed=True,
-                intent=Intent.EXIT_LONG,
+                intent=exit_intent,
                 reason=f"Take-profit triggered at {pnl_pct:.4f}% (limit {abs(ctx.take_profit_pct)}%)",
                 size_pct=Decimal("1"),
                 override=True,
@@ -104,7 +133,30 @@ class RiskManager:
                 size_pct=Decimal("1"),
             )
 
-        if signal.intent == Intent.ENTER_LONG:
+        if signal.intent == Intent.EXIT_SHORT:
+            if ctx.position_quantity >= 0:
+                return RiskDecision(
+                    allowed=False,
+                    intent=Intent.HOLD,
+                    reason="No short position to cover",
+                    size_pct=Decimal("0"),
+                )
+            return RiskDecision(
+                allowed=True,
+                intent=Intent.EXIT_SHORT,
+                reason=signal.reason or "Strategy cover",
+                size_pct=Decimal("1"),
+            )
+
+        if signal.intent in ENTRY_INTENTS:
+            short = signal.intent == Intent.ENTER_SHORT
+            if (short and ctx.position_quantity > 0) or (not short and ctx.position_quantity < 0):
+                return RiskDecision(
+                    allowed=False,
+                    intent=Intent.HOLD,
+                    reason="Close the opposite position before entering",
+                    size_pct=Decimal("0"),
+                )
             if ctx.allocation <= 0:
                 return RiskDecision(
                     allowed=False,
@@ -134,10 +186,12 @@ class RiskManager:
                         size_pct=Decimal("0"),
                     )
 
-            # Position cap on capital deployed at entry, not marked value.
-            max_deploy = ctx.allocation * (ctx.max_position_pct / Decimal("100"))
-            deployed = ctx.position_quantity * ctx.average_entry
-            if ctx.position_quantity > 0 and ctx.average_entry > 0:
+            # Position cap on notional deployed at entry, not marked value.
+            # Leverage scales the cap (futures margin); spot leverage is 1.
+            leverage = max(ctx.leverage or Decimal("1"), Decimal("1"))
+            max_deploy = ctx.allocation * (ctx.max_position_pct / Decimal("100")) * leverage
+            deployed = abs(ctx.position_quantity) * ctx.average_entry
+            if ctx.position_quantity != 0 and ctx.average_entry > 0:
                 headroom = max_deploy - deployed
             else:
                 headroom = max_deploy
@@ -159,7 +213,7 @@ class RiskManager:
 
             return RiskDecision(
                 allowed=True,
-                intent=Intent.ENTER_LONG,
+                intent=signal.intent,
                 reason=signal.reason or "Strategy entry",
                 size_pct=size_pct,
             )
@@ -177,6 +231,50 @@ class RiskManager:
         if forced is not None:
             return forced
         return self.check_entry(ctx, signal)
+
+
+def decide(
+    risk: RiskManager,
+    ctx: RiskContext,
+    long_signal: Signal,
+    short_signal: Signal | None = None,
+    allow_short: bool = False,
+) -> RiskDecision:
+    """Pick one action from the long and short votes given the current position.
+
+    Long-only bots (``allow_short`` False, no short position) behave exactly as
+    before: ``risk.evaluate(ctx, long_signal)``.
+    """
+    forced = risk.forced_exit(ctx)
+    if forced is not None:
+        return forced
+    short_signal = short_signal or Signal(Intent.HOLD, reason="Shorts disabled")
+    if ctx.position_quantity < 0:
+        # Always let an open short be covered, even if shorting was switched off.
+        return risk.check_entry(ctx, short_signal)
+    if ctx.position_quantity == 0 and allow_short and short_signal.intent == Intent.ENTER_SHORT \
+            and long_signal.intent != Intent.ENTER_LONG:
+        return risk.check_entry(ctx, short_signal)
+    if ctx.position_quantity == 0 and allow_short and long_signal.intent == Intent.EXIT_LONG:
+        # A bearish vote with nothing to sell isn't a rejection for a two-way bot.
+        return RiskDecision(allowed=True, intent=Intent.HOLD,
+                            reason=long_signal.reason or "Hold", size_pct=Decimal("0"))
+    return risk.check_entry(ctx, long_signal)
+
+
+def flip_after_exit(exited: Intent, long_signal: Signal, short_signal: Signal | None,
+                    allow_short: bool) -> bool:
+    """After a strategy exit, should the same tick open the opposite side?
+
+    Crossover-style signals fire once, so without this a bot that exits a long
+    on a bearish cross would never open the short that cross called for.
+    """
+    if exited == Intent.EXIT_LONG:
+        return allow_short and short_signal is not None and \
+            short_signal.intent == Intent.ENTER_SHORT
+    if exited == Intent.EXIT_SHORT:
+        return long_signal.intent == Intent.ENTER_LONG
+    return False
 
 
 def decision_to_dict(d: RiskDecision) -> dict[str, Any]:

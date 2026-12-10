@@ -69,6 +69,19 @@ def dispatch_ticks():
     return {"dispatched": dispatched, "skipped_not_due": skipped}
 
 
+def _two_way_kwargs(payload: dict) -> dict:
+    """allow_short / leverage / funding for backtests (futures default funding)."""
+    from decimal import Decimal
+
+    lev = Decimal(str(payload.get("leverage", "1") or "1"))
+    default_funding = "0.0001" if payload.get("venue") == "binance_futures" else "0"
+    return {
+        "allow_short": bool(payload.get("allow_short", False)),
+        "leverage": max(Decimal("1"), min(lev, Decimal("5"))),
+        "funding_rate_8h": Decimal(str(payload.get("funding_rate_8h", default_funding))),
+    }
+
+
 def _load_candles(payload: dict):
     """Synthetic or venue candles for a backtest payload (venue falls back to synthetic)."""
     from bots.backtest import generate_synthetic_candles
@@ -131,6 +144,7 @@ def run_backtest_task(payload: dict) -> dict:
         max_position_pct=Decimal(str(payload.get("max_position_pct", "25"))),
         stop_loss_pct=Decimal(str(stop)) if stop is not None else Decimal("5"),
         take_profit_pct=Decimal(str(take)) if take is not None else None,
+        **_two_way_kwargs(payload),
     )
     return {
         "status": "complete",
@@ -165,6 +179,7 @@ def run_walk_forward_task(payload: dict) -> dict:
         max_position_pct=Decimal(str(payload.get("max_position_pct", "25"))),
         stop_loss_pct=Decimal(str(stop)) if stop is not None else Decimal("5"),
         take_profit_pct=Decimal(str(take)) if take is not None else None,
+        **_two_way_kwargs(payload),
     )
     return {"status": "complete", **result}
 

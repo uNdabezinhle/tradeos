@@ -29,6 +29,11 @@ def build_adapter(venue: str, mode: str, **kwargs) -> BrokerAdapter:
                 "Live trading blocked until LEGAL_LIVE_APPROVED=True (legal review gate).",
                 code="legal_gate",
             )
+        if venue == "binance_futures":
+            raise BrokerError(
+                "Live futures execution isn't available yet; futures bots trade on the demo wallet.",
+                code="futures_live_unavailable",
+            )
         if venue == "binance":
             from brokers.binance_live import BinanceLiveAdapter
 
@@ -60,6 +65,11 @@ def build_adapter(venue: str, mode: str, **kwargs) -> BrokerAdapter:
 
     if mode == "simulated" or venue in ("paper", "simulated"):
         return PaperBroker()
+
+    if venue == "binance_futures":
+        from brokers.binance import ShadowBinanceFuturesAdapter
+
+        return ShadowBinanceFuturesAdapter()
 
     if venue == "binance":
         from brokers.binance import ShadowBinanceAdapter

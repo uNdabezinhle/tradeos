@@ -32,6 +32,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
   String venue = 'paper';
   String symbol = 'BTC/USDT';
   bool realHistory = false;
+  bool allowShort = false;
   bool busy = false;
   bool gridMode = false;
   bool walkMode = false;
@@ -71,8 +72,9 @@ class _BacktestScreenState extends State<BacktestScreen> {
   /// Binance candles (falls back to synthetic server-side if unreachable).
   Map<String, dynamic> _market() => {
         'symbol': symbol,
-        'venue': realHistory ? 'binance' : venue,
+        'venue': realHistory && venue != 'binance_futures' ? 'binance' : venue,
         'use_synthetic': !realHistory,
+        'allow_short': allowShort && (venue == 'paper' || venue == 'binance_futures'),
       };
 
   Future<void> _run() async {
@@ -171,11 +173,12 @@ class _BacktestScreenState extends State<BacktestScreen> {
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
-            value: realHistory ? 'binance' : venue,
+            value: realHistory && venue != 'binance_futures' ? 'binance' : venue,
             decoration: const InputDecoration(labelText: 'Market'),
             items: const [
               DropdownMenuItem(value: 'paper', child: Text('Crypto (USDT)')),
               DropdownMenuItem(value: 'binance', child: Text('Crypto (USDT, Binance list)')),
+              DropdownMenuItem(value: 'binance_futures', child: Text('Crypto futures (long & short)')),
               DropdownMenuItem(value: 'luno', child: Text('Crypto (ZAR)')),
               DropdownMenuItem(value: 'alpaca', child: Text('US stocks & ETFs')),
               DropdownMenuItem(value: 'ibkr', child: Text('Stocks, ETFs & forex')),
@@ -191,15 +194,27 @@ class _BacktestScreenState extends State<BacktestScreen> {
                           }[venue] ??
                           'BTC/USDT';
                       if (!symbol.endsWith('/USDT')) realHistory = false;
+                      if (venue != 'paper' && venue != 'binance_futures') allowShort = false;
                     }),
           ),
           const SizedBox(height: 12),
           MarketPickerField(
-            venue: realHistory ? 'binance' : venue,
+            venue: realHistory && venue != 'binance_futures' ? 'binance' : venue,
             symbol: symbol,
             enabled: !busy,
             onChanged: (v) => setState(() => symbol = v),
           ),
+          if (venue == 'paper' || venue == 'binance_futures')
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Allow short trades', style: TextStyle(fontSize: 14)),
+              subtitle: const Text(
+                'Strategies that support it also sell short on bearish signals.',
+                style: TextStyle(fontSize: 11, color: TradeosColors.textMuted),
+              ),
+              value: allowShort,
+              onChanged: busy ? null : (v) => setState(() => allowShort = v),
+            ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Real price history (Binance)', style: TextStyle(fontSize: 14)),

@@ -22,7 +22,15 @@ from django.db import transaction
 from django.utils import timezone
 
 from bots.models import Bot, EquitySnapshot, Position, RiskRejection, Trade
-from bots.risk import Intent, RiskContext, RiskManager, Signal
+from bots.risk import (
+    ENTRY_INTENTS,
+    Intent,
+    RiskContext,
+    RiskManager,
+    Signal,
+    decide,
+    flip_after_exit,
+)
 from bots.strategies import Candle as StrategyCandle
 from bots.strategies import get_strategy
 from brokers.base import BrokerError, OrderSide
@@ -47,10 +55,51 @@ def _position_for(bot: Bot) -> Position:
 
 
 def _equity(bot: Bot, pos: Position, mark: Decimal) -> Decimal:
+    """Allocation + realised + unrealised. Negative quantity (a short) gains as
+    the mark falls below the entry."""
     unrealised = Decimal("0")
-    if pos.quantity > 0 and pos.average_entry > 0:
+    if pos.quantity != 0 and pos.average_entry > 0:
         unrealised = (mark - pos.average_entry) * pos.quantity
     return bot.allocation + unrealised + pos.realised_pnl
+
+
+ORDER_SIDE = {
+    Intent.ENTER_LONG: OrderSide.BUY,
+    Intent.EXIT_LONG: OrderSide.SELL,
+    Intent.ENTER_SHORT: OrderSide.SELL,
+    Intent.EXIT_SHORT: OrderSide.BUY,
+}
+
+FUNDING_PERIOD_SECONDS = 8 * 3600
+
+
+def _apply_funding(bot: Bot, pos: Position, adapter, mark: Decimal) -> Decimal:
+    """Simulated perpetual funding since the last tick (shadow futures only).
+
+    Longs pay and shorts receive when the rate is positive. Accrued pro rata
+    from the venue's current rate rather than at the 8-hourly settlement, so
+    equity moves smoothly. Returns the amount booked (negative = paid).
+    """
+    rate_fn = getattr(adapter, "get_funding_rate", None)
+    if pos.quantity == 0 or rate_fn is None or bot.last_tick_at is None:
+        return Decimal("0")
+    elapsed = Decimal(str((timezone.now() - bot.last_tick_at).total_seconds()))
+    if elapsed <= 0:
+        return Decimal("0")
+    elapsed = min(elapsed, Decimal(FUNDING_PERIOD_SECONDS))  # cap after downtime
+    try:
+        rate = _await(adapter, rate_fn(bot.symbol))
+    except BrokerError:
+        return Decimal("0")
+    amount = -(pos.quantity * mark) * rate * elapsed / Decimal(FUNDING_PERIOD_SECONDS)
+    amount = amount.quantize(Decimal("0.00000001"))
+    if amount:
+        with transaction.atomic():
+            locked = Position.objects.select_for_update().get(pk=pos.pk)
+            locked.realised_pnl += amount
+            locked.funding_pnl += amount
+            locked.save(update_fields=["realised_pnl", "funding_pnl", "updated_at"])
+    return amount
 
 
 # Seconds per candle; kept here (not imported from tasks) to avoid a cycle.
@@ -122,19 +171,29 @@ def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
 
     with transaction.atomic():
         pos = Position.objects.select_for_update().get(pk=pos.pk)
-        if order.side == OrderSide.BUY:
-            new_qty = pos.quantity + order.quantity
-            if new_qty > 0:
-                pos.average_entry = (
-                    (pos.average_entry * pos.quantity) + (order.price * order.quantity)
-                ) / new_qty
+        signed = order.quantity if order.side == OrderSide.BUY else -order.quantity
+        old = pos.quantity
+        if old == 0 or (old > 0) == (signed > 0):
+            # Opening or adding (long buy / short sell): blend the entry price.
+            new_qty = old + signed
+            pos.average_entry = (
+                pos.average_entry * abs(old) + order.price * order.quantity
+            ) / abs(new_qty)
             pos.quantity = new_qty
+            pos.realised_pnl -= order.fee
         else:
-            exit_qty = min(pos.quantity, order.quantity)
-            if pos.average_entry > 0 and exit_qty > 0:
-                pos.realised_pnl += (order.price - pos.average_entry) * exit_qty - order.fee
-            pos.quantity = pos.quantity - exit_qty
-            if pos.quantity == 0:
+            # Reducing: realise PnL on the closed part (sign flips it for shorts).
+            closed = min(abs(old), order.quantity)
+            direction = Decimal("1") if old > 0 else Decimal("-1")
+            if pos.average_entry > 0:
+                pos.realised_pnl += (order.price - pos.average_entry) * closed * direction
+            pos.realised_pnl -= order.fee
+            remainder = order.quantity - closed
+            pos.quantity = old + (closed if old < 0 else -closed)
+            if remainder > 0:  # crossed through flat: the rest opens the other side
+                pos.quantity = remainder if signed > 0 else -remainder
+                pos.average_entry = order.price
+            elif pos.quantity == 0:
                 pos.average_entry = Decimal("0")
         pos.save()
 
@@ -211,6 +270,9 @@ def _run_tick(bot_id) -> dict[str, Any]:
     mark = quote.mid
     candle_ts = candles[-1].ts
     pos = _position_for(bot)
+    funding = _apply_funding(bot, pos, adapter, mark)
+    if funding:
+        pos = _position_for(bot)
 
     equity = _equity(bot, pos, mark)
     peak = max(bot.peak_equity or Decimal("0"), equity)
@@ -227,14 +289,22 @@ def _run_tick(bot_id) -> dict[str, Any]:
         stop_loss_pct=bot.stop_loss_pct,
         take_profit_pct=bot.take_profit_pct,
         max_drawdown_pct=bot.max_drawdown_pct,
+        leverage=bot.leverage or Decimal("1"),
     )
 
     strategy = get_strategy(bot.strategy_key)
     strat_candles = [
         StrategyCandle(c.open, c.high, c.low, c.close, c.volume, c.ts) for c in candles
     ]
-    signal: Signal = strategy.evaluate(strat_candles, bot.strategy_params or {})
-    decision = risk_manager.evaluate(ctx, signal)
+    params = bot.strategy_params or {}
+    signal: Signal = strategy.evaluate(strat_candles, params)
+    allow_short = bool(bot.allow_short and strategy.supports_short)
+    short_signal = (
+        strategy.evaluate_short(strat_candles, params)
+        if (allow_short or pos.quantity < 0) and strategy.supports_short
+        else None
+    )
+    decision = decide(risk_manager, ctx, signal, short_signal, allow_short)
 
     result: dict[str, Any] = {
         "ok": True,
@@ -246,6 +316,8 @@ def _run_tick(bot_id) -> dict[str, Any]:
         "mark": str(mark),
         "candle_ts": candle_ts,
     }
+    if funding:
+        result["funding"] = str(funding)
 
     if not decision.allowed:
         RiskRejection.objects.create(
@@ -256,61 +328,70 @@ def _run_tick(bot_id) -> dict[str, Any]:
         _publish_tick(bot, result)
         return result
 
-    if decision.intent == Intent.HOLD:
-        _snapshot(bot, equity, mark)
-        _touch_bot(bot, peak)
-        _publish_tick(bot, result)
-        return result
+    fills = []
+    for _ in range(2):  # at most: exit, then open the opposite side
+        if decision.intent == Intent.HOLD or not decision.allowed:
+            break
+        if decision.intent in ENTRY_INTENTS:
+            notional = bot.allocation * decision.size_pct
+            if mark <= 0 or notional <= 0:
+                RiskRejection.objects.create(
+                    bot=bot, reason="Zero size after risk sizing", detail=result
+                )
+                break
+            quantity = notional / mark
+        else:
+            quantity = abs(pos.quantity)
+        if quantity <= 0:
+            break
 
-    side = OrderSide.BUY if decision.intent == Intent.ENTER_LONG else OrderSide.SELL
-    if decision.intent == Intent.ENTER_LONG:
-        notional = bot.allocation * decision.size_pct
-        if mark <= 0 or notional <= 0:
-            RiskRejection.objects.create(
-                bot=bot, reason="Zero size after risk sizing", detail=result
+        coid = client_order_id(bot.id, decision.intent.value, candle_ts)
+        try:
+            order = _await(
+                adapter,
+                adapter.place_order(
+                    symbol=bot.symbol,
+                    side=ORDER_SIDE[decision.intent],
+                    quantity=quantity,
+                    client_order_id=coid,
+                ),
             )
-            _snapshot(bot, equity, mark)
-            _touch_bot(bot, peak)
-            return result
-        quantity = notional / mark
-    else:
-        quantity = pos.quantity
+        except BrokerError as exc:
+            bot.last_error = str(exc)[:2000]
+            bot.status = Bot.Status.ERROR
+            bot.save(update_fields=["last_error", "status", "updated_at"])
+            return {"ok": False, "error": str(exc), "retryable": exc.retryable}
 
-    if quantity <= 0:
-        _snapshot(bot, equity, mark)
-        _touch_bot(bot, peak)
-        return result
+        _apply_fill(bot, pos, order, decision.reason)
+        pos = _position_for(bot)
+        fills.append({
+            "client_order_id": order.client_order_id,
+            "price": str(order.price),
+            "quantity": str(order.quantity),
+            "side": order.side.value,
+            "intent": decision.intent.value,
+        })
+        exited = decision.intent
+        if decision.override or not flip_after_exit(exited, signal, short_signal, allow_short):
+            break
+        equity = _equity(bot, pos, mark)
+        ctx.position_quantity = pos.quantity
+        ctx.average_entry = pos.average_entry
+        ctx.equity = equity
+        decision = decide(risk_manager, ctx, signal, short_signal, allow_short)
+        result["flip"] = {"intent": decision.intent.value, "allowed": decision.allowed,
+                          "reason": decision.reason}
 
-    coid = client_order_id(bot.id, decision.intent.value, candle_ts)
-    try:
-        order = _await(
-            adapter,
-            adapter.place_order(
-                symbol=bot.symbol,
-                side=side,
-                quantity=quantity,
-                client_order_id=coid,
-            )
-        )
-    except BrokerError as exc:
-        bot.last_error = str(exc)[:2000]
-        bot.status = Bot.Status.ERROR
-        bot.save(update_fields=["last_error", "status", "updated_at"])
-        return {"ok": False, "error": str(exc), "retryable": exc.retryable}
-
-    _apply_fill(bot, pos, order, decision.reason)
-    pos = _position_for(bot)
     equity = _equity(bot, pos, mark)
     peak = max(peak, equity)
     _snapshot(bot, equity, mark)
     _touch_bot(bot, peak)
-    result["fill"] = {
-        "client_order_id": order.client_order_id,
-        "price": str(order.price),
-        "quantity": str(order.quantity),
-        "side": order.side.value,
-    }
+    if fills:
+        result["fill"] = fills[0]
+        if len(fills) > 1:
+            result["fills"] = fills
     result["equity"] = str(equity)
+    result["position"] = str(pos.quantity)
     _publish_tick(bot, result)
     return result
 
@@ -359,6 +440,10 @@ def _publish_tick(bot: Bot, result: dict[str, Any]) -> None:
         }
         if result.get("fill"):
             frame["fill"] = result["fill"]
+        if result.get("fills"):
+            frame["fills"] = result["fills"]
+        if result.get("position") is not None:
+            frame["position"] = result["position"]
         async_to_sync(layer.group_send)(f"user_{bot.owner_id}", frame)
     except Exception:
         logger.debug("WS publish skipped", exc_info=True)
@@ -384,14 +469,15 @@ def liquidate_bot_sync(bot_id) -> dict[str, Any]:
     pos = _position_for(bot)
     result: dict[str, Any] = {"ok": True, "bot_id": str(bot.id), "liquidated": False}
 
-    if pos.quantity > 0:
+    if pos.quantity != 0:
+        side = OrderSide.SELL if pos.quantity > 0 else OrderSide.BUY
         try:
             quote = _await(adapter, adapter.get_quote(bot.symbol))
             candles = _await(adapter, adapter.get_candles(bot.symbol, bot.interval, limit=2))
             candle_ts = candles[-1].ts if candles else int(timezone.now().timestamp())
             symbols = _await(adapter, adapter.get_symbols())
             spec = next((s for s in symbols if s.symbol == bot.symbol), None)
-            qty = pos.quantity
+            qty = abs(pos.quantity)
             if spec is not None:
                 steps = (qty / spec.step_size).to_integral_value(rounding=ROUND_DOWN)
                 qty = steps * spec.step_size
@@ -406,7 +492,7 @@ def liquidate_bot_sync(bot_id) -> dict[str, Any]:
                     adapter,
                     adapter.place_order(
                         symbol=bot.symbol,
-                        side=OrderSide.SELL,
+                        side=side,
                         quantity=qty,
                         client_order_id=coid,
                     )
@@ -415,8 +501,8 @@ def liquidate_bot_sync(bot_id) -> dict[str, Any]:
                     bot, pos, order, "Manual liquidation — full exit at market"
                 )
                 pos = _position_for(bot)
-                if pos.quantity > 0 and (
-                    spec is None or pos.quantity < spec.min_quantity
+                if pos.quantity != 0 and (
+                    spec is None or abs(pos.quantity) < spec.min_quantity
                 ):
                     pos.quantity = Decimal("0")
                     pos.average_entry = Decimal("0")

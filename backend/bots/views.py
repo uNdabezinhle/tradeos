@@ -99,8 +99,12 @@ class BotViewSet(viewsets.ModelViewSet):
             blockers.append(str(exc))
         if bot.venue == "paper":
             blockers.append("Paper bots have no real exchange; recreate it on a real venue.")
+        if bot.venue == "binance_futures":
+            blockers.append(
+                "Live futures execution isn't available yet; this bot keeps trading on the demo wallet."
+            )
         pos = bot.positions.filter(symbol=bot.symbol).first()
-        if pos is not None and pos.quantity > 0:
+        if pos is not None and pos.quantity != 0:
             blockers.append("Close the demo position first (liquidate or wait for an exit).")
         return blockers
 
@@ -144,7 +148,7 @@ class BotViewSet(viewsets.ModelViewSet):
             return Response({"detail": "Bot is already on the demo wallet."},
                             status=status.HTTP_400_BAD_REQUEST)
         pos = bot.positions.filter(symbol=bot.symbol).first()
-        if pos is not None and pos.quantity > 0:
+        if pos is not None and pos.quantity != 0:
             return Response({"detail": "Liquidate the live position before demoting."},
                             status=status.HTTP_409_CONFLICT)
         demote_to_demo(bot, "Moved back to demo by the user.")
@@ -390,7 +394,14 @@ def markets_list(request):
     read (cached for an hour), or None when it can't be checked (no public
     listing, or the venue is unreachable).
     """
-    from brokers.markets import CATALOGUE, VENUE_LABELS, markets_for
+    from brokers.markets import (
+        CATALOGUE,
+        LEVERAGE_VENUES,
+        MAX_LEVERAGE,
+        SHORT_VENUES,
+        VENUE_LABELS,
+        markets_for,
+    )
 
     venue = request.query_params.get("venue", "paper")
     if venue not in CATALOGUE:
@@ -409,6 +420,8 @@ def markets_list(request):
             "venue": venue,
             "label": VENUE_LABELS.get(venue, venue),
             "checked": listed is not None,
+            "supports_short": venue in SHORT_VENUES,
+            "max_leverage": MAX_LEVERAGE if venue in LEVERAGE_VENUES else 1,
             "markets": markets,
             "venues": [{"key": k, "label": VENUE_LABELS.get(k, k)} for k in CATALOGUE],
         }
@@ -423,7 +436,7 @@ def _venue_listed_symbols(venue: str) -> set[str] | None:
 
     if venue == "paper":
         return {m.symbol for m in markets_for("paper")}
-    if venue not in ("binance", "luno"):
+    if venue not in ("binance", "binance_futures", "luno"):
         return None
     key = f"venue-listed:{venue}:{getattr(settings, 'BINANCE_TESTNET', True)}"
     cached = cache.get(key)
@@ -442,10 +455,11 @@ def _fetch_listed(venue: str) -> set[str]:
 
     import httpx
 
-    if venue == "binance":
-        from brokers.binance import ShadowBinanceAdapter
+    if venue in ("binance", "binance_futures"):
+        from brokers.binance import ShadowBinanceAdapter, ShadowBinanceFuturesAdapter
 
-        adapter = ShadowBinanceAdapter()
+        adapter = (ShadowBinanceFuturesAdapter() if venue == "binance_futures"
+                   else ShadowBinanceAdapter())
 
         async def run():
             try:
@@ -506,6 +520,8 @@ def backtest_start(request):
         "symbol": data.get("symbol", "BTC/USDT"),
         "interval": data.get("interval", "1h"),
         "venue": data.get("venue", "binance"),
+        "allow_short": bool(data.get("allow_short", False)),
+        "leverage": str(data.get("leverage", "1")),
         "allocation": str(allocation),
         "max_position_pct": str(max_position_pct),
         "stop_loss_pct": str(stop_loss_pct) if stop_loss_pct is not None else None,
@@ -636,6 +652,8 @@ def backtest_walk_forward(request):
         "symbol": data.get("symbol", "BTC/USDT"),
         "interval": data.get("interval", "1h"),
         "venue": data.get("venue", "binance"),
+        "allow_short": bool(data.get("allow_short", False)),
+        "leverage": str(data.get("leverage", "1")),
         "use_synthetic": bool(data.get("use_synthetic", True)),
         "bars": bars,
         "allocation": str(allocation),

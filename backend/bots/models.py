@@ -61,6 +61,9 @@ class Bot(models.Model):
     )
     last_error = models.TextField(blank=True, default="")
     last_tick_at = models.DateTimeField(null=True, blank=True)
+    # Two-way trading (futures/paper). leverage scales the position cap; spot = 1.
+    allow_short = models.BooleanField(default=False)
+    leverage = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("1"))
     # Demo-first lifecycle (bots/graduation.py)
     demo_since = models.DateTimeField(null=True, blank=True)
     graduated_at = models.DateTimeField(null=True, blank=True)
@@ -93,17 +96,15 @@ class Position(models.Model):
     realised_pnl = models.DecimalField(
         max_digits=32, decimal_places=12, default=Decimal("0")
     )
+    # Simulated futures funding folded into realised_pnl, tracked for display.
+    funding_pnl = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "bots_position"
         unique_together = [("bot", "symbol")]
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(quantity__gte=0),
-                name="bots_position_quantity_non_negative",
-            )
-        ]
+        # quantity < 0 is a short (futures / paper only). Spot venues are
+        # still long-only: Bot.clean() and the serializer refuse allow_short there.
 
 
 class Trade(models.Model):

@@ -91,6 +91,7 @@ class RoundTrip:
     entries: int
     pnl: Decimal
     cost: Decimal
+    direction: str = "long"
 
     @property
     def return_pct(self) -> Decimal:
@@ -101,42 +102,51 @@ class RoundTrip:
         return (self.closed_at - self.opened_at).total_seconds() / 3600
 
 
-def round_trips(trades: list[Trade]) -> tuple[list[RoundTrip], dict[str, Any] | None]:
-    """Group fills into flat→flat round trips (buys may add; sells may scale out).
+def round_trips(
+    trades: list[Trade], shorts: bool = False
+) -> tuple[list[RoundTrip], dict[str, Any] | None]:
+    """Group fills into flat→flat round trips (adds and scale-outs allowed).
 
-    PnL includes fees on both sides. Returns closed trips and the open one, if any.
+    With ``shorts``, a sell from flat opens a short (bought back to close);
+    otherwise it is a sell with no recorded entry (pre-history) and ignored.
+    PnL includes fees on both sides; ``cost`` is the notional committed plus
+    entry fees. Returns closed trips and the open one, if any.
     """
     trips: list[RoundTrip] = []
-    qty = ZERO
-    cost = ZERO  # cost basis of the open quantity, incl. buy fees
+    qty = ZERO  # signed: + long, - short
+    basis = ZERO  # entry notional of the open quantity (no fees)
     pnl = ZERO
     invested = ZERO
     opened_at = None
     entries = 0
     for t in trades:
-        if t.side == Trade.Side.BUY:
-            if qty == 0:
-                opened_at, pnl, invested, entries = t.executed_at, ZERO, ZERO, 0
-            qty += t.quantity
-            spend = t.quantity * t.price + t.fee
-            cost += spend
-            invested += spend
-            entries += 1
-        else:
-            if qty <= 0:
+        signed = t.quantity if t.side == Trade.Side.BUY else -t.quantity
+        if qty == 0:
+            if signed < 0 and not shorts:
                 continue  # sell without a recorded entry (pre-history); ignore
-            sell_qty = min(qty, t.quantity)
-            basis = cost * (sell_qty / qty)
-            pnl += sell_qty * t.price - t.fee - basis
-            cost -= basis
-            qty -= sell_qty
-            if qty == 0:
-                trips.append(RoundTrip(opened_at, t.executed_at, entries, pnl, invested))
-                cost = ZERO
+            opened_at, pnl, invested, entries, basis = t.executed_at, ZERO, ZERO, 0, ZERO
+        if qty == 0 or (qty > 0) == (signed > 0):
+            qty += signed
+            basis += t.quantity * t.price
+            pnl -= t.fee
+            invested += t.quantity * t.price + t.fee
+            entries += 1
+            continue
+        closed = min(abs(qty), t.quantity)
+        part = basis if closed == abs(qty) else basis * (closed / abs(qty))
+        direction = Decimal("1") if qty > 0 else Decimal("-1")
+        pnl += (closed * t.price - part) * direction - t.fee
+        basis -= part
+        qty += closed if qty < 0 else -closed
+        if qty == 0:
+            trips.append(RoundTrip(opened_at, t.executed_at, entries, pnl, invested,
+                                   "long" if direction > 0 else "short"))
+            basis = ZERO
     open_trip = None
-    if qty > 0 and opened_at is not None:
+    if qty != 0 and opened_at is not None:
         open_trip = {"opened_at": opened_at.isoformat(), "entries": entries,
-                     "quantity": str(qty), "cost_basis": _q(cost)}
+                     "direction": "long" if qty > 0 else "short",
+                     "quantity": str(qty), "cost_basis": _q(basis)}
     return trips, open_trip
 
 
@@ -194,7 +204,7 @@ def bot_analytics(bot: Bot, range_key: str = "30d", now: datetime | None = None)
     realised_all = pos.realised_pnl if pos else ZERO
     mark = snaps[-1][2] if snaps and snaps[-1][2] is not None else avg_entry
     equity_now = values[-1] if values else bot.allocation + realised_all
-    unrealised = (mark - avg_entry) * qty if qty > 0 and avg_entry > 0 else ZERO
+    unrealised = (mark - avg_entry) * qty if qty != 0 and avg_entry > 0 else ZERO
 
     start_equity = values[0] if values else bot.allocation
     period_pnl = equity_now - start_equity
@@ -221,11 +231,11 @@ def bot_analytics(bot: Bot, range_key: str = "30d", now: datetime | None = None)
         curve.append({"t": ts.isoformat(), "equity": _q(eq), "drawdown_pct": _q(dd)})
 
     trades = list(trade_qs.order_by("executed_at"))
-    trips, open_trip = round_trips(trades)
+    trips, open_trip = round_trips(trades, shorts=bot.allow_short)
     fees = trade_qs.aggregate(f=Sum("fee"))["f"] or ZERO
     turnover = sum((t.quantity * t.price for t in trades), ZERO)
 
-    deployed = qty * avg_entry
+    deployed = abs(qty) * avg_entry
     return {
         "bot_id": str(bot.id),
         "name": bot.name,
@@ -262,9 +272,12 @@ def bot_analytics(bot: Bot, range_key: str = "30d", now: datetime | None = None)
         },
         "position": {
             "quantity": str(qty),
-            "average_entry": _q(avg_entry, "0.00000001") if qty > 0 else None,
-            "mark_price": str(mark) if qty > 0 else None,
-            "exposure": _q(qty * mark) if qty > 0 else "0.00",
+            "direction": "long" if qty > 0 else "short" if qty < 0 else "flat",
+            "leverage": str(bot.leverage),
+            "funding_pnl": _q(pos.funding_pnl) if pos else "0.00",
+            "average_entry": _q(avg_entry, "0.00000001") if qty != 0 else None,
+            "mark_price": str(mark) if qty != 0 else None,
+            "exposure": _q(abs(qty) * mark) if qty != 0 else "0.00",
             "deployed_pct_of_allocation": _q(_pct(deployed, bot.allocation)) if bot.allocation else "0.00",
             "max_position_pct": str(bot.max_position_pct),
             "stop_loss_pct": str(bot.stop_loss_pct) if bot.stop_loss_pct is not None else None,
@@ -280,7 +293,8 @@ def bot_analytics(bot: Bot, range_key: str = "30d", now: datetime | None = None)
             "turnover": _q(turnover),
             "recent_round_trips": [
                 {"opened_at": t.opened_at.isoformat(), "closed_at": t.closed_at.isoformat(),
-                 "entries": t.entries, "pnl": _q(t.pnl), "return_pct": _q(t.return_pct)}
+                 "entries": t.entries, "pnl": _q(t.pnl), "return_pct": _q(t.return_pct),
+                 "direction": t.direction}
                 for t in reversed(trips[-10:])
             ],
         },
@@ -324,7 +338,7 @@ def compare_bots(user, range_key: str = "30d", now: datetime | None = None) -> d
         values = [e for _, e in series]
         start = values[0] if values else bot.allocation
         end = values[-1] if values else bot.allocation
-        trips, _ = round_trips(trades_by_bot.get(bot.id, []))
+        trips, _ = round_trips(trades_by_bot.get(bot.id, []), shorts=bot.allow_short)
         stats = trade_stats(trips)
         ratios = risk_ratios(values, 365 * 86400 / CANDLE_SECONDS.get(bot.interval, 3600))
         rows.append({

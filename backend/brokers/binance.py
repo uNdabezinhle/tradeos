@@ -48,14 +48,16 @@ def from_binance_symbol(raw: str, quote: str = "USDT") -> str:
 
 class BinancePublicAdapter(BrokerAdapter):
     venue = "binance"
+    TESTNET_URL = "https://testnet.binance.vision"
+    MAINNET_URL = "https://api.binance.com"
+    EXCHANGE_INFO_PATH = "/api/v3/exchangeInfo"
+    BOOK_TICKER_PATH = "/api/v3/ticker/bookTicker"
+    KLINES_PATH = "/api/v3/klines"
 
     def __init__(self, *, testnet: bool | None = None, timeout: float = 15.0):
         if testnet is None:
             testnet = getattr(settings, "BINANCE_TESTNET", True)
-        if testnet:
-            self.base_url = "https://testnet.binance.vision"
-        else:
-            self.base_url = "https://api.binance.com"
+        self.base_url = self.TESTNET_URL if testnet else self.MAINNET_URL
         self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
 
@@ -102,12 +104,14 @@ class BinancePublicAdapter(BrokerAdapter):
             raise BrokerError("Malformed Binance JSON", retryable=True) from exc
 
     async def get_symbols(self) -> list[SymbolSpec]:
-        data = await self._get("/api/v3/exchangeInfo")
+        data = await self._get(self.EXCHANGE_INFO_PATH)
         out: list[SymbolSpec] = []
         for s in data.get("symbols", []):
             if s.get("status") != "TRADING":
                 continue
             if s.get("quoteAsset") != "USDT":
+                continue
+            if not self._include_symbol(s):
                 continue
             symbol = f"{s['baseAsset']}/{s['quoteAsset']}"
             min_qty = Decimal("0.0001")
@@ -133,7 +137,7 @@ class BinancePublicAdapter(BrokerAdapter):
 
     async def get_quote(self, symbol: str) -> Quote:
         raw = to_binance_symbol(symbol)
-        data = await self._get("/api/v3/ticker/bookTicker", {"symbol": raw})
+        data = await self._get(self.BOOK_TICKER_PATH, {"symbol": raw})
         try:
             bid = Decimal(str(data["bidPrice"]))
             ask = Decimal(str(data["askPrice"]))
@@ -149,7 +153,7 @@ class BinancePublicAdapter(BrokerAdapter):
         raw = to_binance_symbol(symbol)
         bi = INTERVAL_MAP.get(interval, interval)
         data = await self._get(
-            "/api/v3/klines",
+            self.KLINES_PATH,
             {"symbol": raw, "interval": bi, "limit": min(limit, 1000)},
         )
         candles: list[Candle] = []
@@ -170,6 +174,9 @@ class BinancePublicAdapter(BrokerAdapter):
             except Exception as exc:
                 raise BrokerError("Malformed candle row from Binance") from exc
         return candles
+
+    def _include_symbol(self, info: dict) -> bool:
+        return True
 
     async def get_balances(self) -> dict[str, Decimal]:
         raise BrokerError(
@@ -260,3 +267,40 @@ class ShadowBinanceAdapter(BrokerAdapter):
 
     async def get_order(self, client_order_id: str) -> OrderResult | None:
         return await self._paper.get_order(client_order_id)
+
+
+class BinanceFuturesPublicAdapter(BinancePublicAdapter):
+    """USDⓈ-M perpetual futures public data (fapi): prices, candles, funding."""
+
+    venue = "binance_futures"
+    TESTNET_URL = "https://testnet.binancefuture.com"
+    MAINNET_URL = "https://fapi.binance.com"
+    EXCHANGE_INFO_PATH = "/fapi/v1/exchangeInfo"
+    BOOK_TICKER_PATH = "/fapi/v1/ticker/bookTicker"
+    KLINES_PATH = "/fapi/v1/klines"
+
+    def _include_symbol(self, info: dict) -> bool:
+        return info.get("contractType") == "PERPETUAL"
+
+    async def get_funding_rate(self, symbol: str) -> Decimal:
+        """Current funding rate per 8h period (e.g. 0.0001 = 0.01%)."""
+        data = await self._get("/fapi/v1/premiumIndex", {"symbol": to_binance_symbol(symbol)})
+        try:
+            return Decimal(str(data["lastFundingRate"]))
+        except (KeyError, TypeError, Exception) as exc:
+            raise BrokerError("Malformed funding rate from Binance futures") from exc
+
+
+class ShadowBinanceFuturesAdapter(ShadowBinanceAdapter):
+    """SHADOW futures: live perpetual prices + paper fills, longs and shorts."""
+
+    venue = "binance_futures"
+
+    def __init__(self, **kwargs):
+        from brokers.paper import PaperBroker
+
+        self._data = BinanceFuturesPublicAdapter(**kwargs)
+        self._paper = PaperBroker(fee_rate=Decimal("0.0005"))  # futures taker fee
+
+    async def get_funding_rate(self, symbol: str) -> Decimal:
+        return await self._data.get_funding_rate(symbol)

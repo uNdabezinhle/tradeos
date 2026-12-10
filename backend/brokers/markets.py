@@ -103,6 +103,12 @@ _CRYPTO_USDT = [
     _m("PAXG/USDT", "PAX Gold (1 oz gold)", "Tokenised gold", "3300"),
 ]
 
+# --- USDⓈ-M perpetual futures (Binance futures): long and short ------------
+_PERPS = [m for m in _CRYPTO_USDT if m.base in {
+    "BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "DOGE", "TRX", "AVAX", "DOT", "LINK",
+    "LTC", "BCH", "SUI", "NEAR", "APT", "UNI", "AAVE", "ARB", "OP", "PAXG",
+}]
+
 # --- Crypto vs ZAR (Luno) -----------------------------------------------------
 _CRYPTO_ZAR = [
     _m("BTC/ZAR", "Bitcoin", "Majors", "1600000", "50"),
@@ -139,6 +145,14 @@ _US_ETFS = [
     _m("UNG/USD", "US Natural Gas Fund", "Commodity ETFs", "15", "1"),
     _m("DBA/USD", "Agriculture Fund", "Commodity ETFs", "26", "1"),
 ]
+# Funds that rise when the index falls: a simple way to profit from drops
+# without short selling (they drift from the index over long holds).
+_INVERSE_ETFS = [
+    _m("SH/USD", "Short S&P 500 (inverse)", "Inverse ETFs", "40", "1"),
+    _m("PSQ/USD", "Short Nasdaq-100 (inverse)", "Inverse ETFs", "35", "1"),
+    _m("DOG/USD", "Short Dow 30 (inverse)", "Inverse ETFs", "26", "1"),
+    _m("RWM/USD", "Short Russell 2000 (inverse)", "Inverse ETFs", "18", "1"),
+]
 _CRYPTO_USD = [
     _m("BTC/USD", "Bitcoin", "Crypto", "90000", "1"),
     _m("ETH/USD", "Ethereum", "Crypto", "3200", "1"),
@@ -157,14 +171,21 @@ _FOREX = [
 CATALOGUE: dict[str, list[Market]] = {
     "paper": _CRYPTO_USDT,
     "binance": _CRYPTO_USDT,
+    "binance_futures": _PERPS,
     "luno": _CRYPTO_ZAR,
-    "alpaca": _US_STOCKS + _US_ETFS + _CRYPTO_USD,
-    "ibkr": _US_STOCKS + _US_ETFS + _FOREX,
+    "alpaca": _US_STOCKS + _US_ETFS + _INVERSE_ETFS + _CRYPTO_USD,
+    "ibkr": _US_STOCKS + _US_ETFS + _INVERSE_ETFS + _FOREX,
 }
+
+# Venues where bots may hold negative positions (short) and use leverage.
+SHORT_VENUES = {"binance_futures", "paper"}
+LEVERAGE_VENUES = {"binance_futures"}
+MAX_LEVERAGE = 5
 
 VENUE_LABELS = {
     "paper": "Paper (synthetic)",
     "binance": "Binance (shadow data)",
+    "binance_futures": "Binance futures (long & short)",
     "luno": "Luno (ZAR)",
     "alpaca": "Alpaca (US stocks & ETFs)",
     "ibkr": "Interactive Brokers",

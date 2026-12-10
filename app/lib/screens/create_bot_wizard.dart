@@ -9,10 +9,15 @@ import '../widgets/mode_badge.dart';
 const _defaultSymbol = {
   'paper': 'BTC/USDT',
   'binance': 'BTC/USDT',
+  'binance_futures': 'BTC/USDT',
   'luno': 'BTC/ZAR',
   'alpaca': 'SPY/USD',
   'ibkr': 'SPY/USD',
 };
+
+/// Venues where bots can sell short; leverage only on futures.
+const _shortVenues = {'paper', 'binance_futures'};
+const _leverageVenues = {'binance_futures'};
 
 /// Four steps: strategy → market → risk → mode (mode last by design).
 class CreateBotWizard extends StatefulWidget {
@@ -36,6 +41,8 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
   String maxDd = '20';
   String mode = 'shadow';
   bool acknowledgeLive = false;
+  bool allowShort = false;
+  String leverage = '1';
   String allocAmount = '1000';
   bool busy = false;
   String? error;
@@ -47,6 +54,11 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
       final p = context.read<PortfolioState>();
       if (p.strategies.isEmpty) p.refresh();
     });
+  }
+
+  bool _strategySupportsShort(List<Map<String, dynamic>> strategies) {
+    final match = strategies.where((s) => s['key'] == strategyKey).toList();
+    return match.isEmpty ? true : match.first['supports_short'] != false;
   }
 
   Future<void> _submit() async {
@@ -72,6 +84,8 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
         'take_profit_pct': takeProfit.isEmpty ? null : takeProfit,
         'max_drawdown_pct': maxDd,
         'execution_mode': mode,
+        'allow_short': allowShort && _shortVenues.contains(venue),
+        'leverage': _leverageVenues.contains(venue) ? leverage : '1',
       };
       if (mode == 'live') body['acknowledge_live_risk'] = true;
       final bot = await portfolio.createBot(body);
@@ -165,7 +179,9 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               decoration: const InputDecoration(labelText: 'Venue'),
               items: const [
                 DropdownMenuItem(value: 'paper', child: Text('Paper (synthetic)')),
-                DropdownMenuItem(value: 'binance', child: Text('Binance (shadow data)')),
+                DropdownMenuItem(value: 'binance', child: Text('Binance spot (long only)')),
+                DropdownMenuItem(
+                    value: 'binance_futures', child: Text('Binance futures (long & short)')),
                 DropdownMenuItem(value: 'luno', child: Text('Luno (ZAR pairs)')),
                 DropdownMenuItem(value: 'alpaca', child: Text('Alpaca (US stocks & ETFs)')),
                 DropdownMenuItem(value: 'ibkr', child: Text('IBKR (stocks, ETFs, forex)')),
@@ -173,6 +189,8 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               onChanged: (v) => setState(() {
                 venue = v ?? 'paper';
                 symbol = _defaultSymbol[venue] ?? 'BTC/USDT';
+                if (!_shortVenues.contains(venue)) allowShort = false;
+                if (!_leverageVenues.contains(venue)) leverage = '1';
               }),
             ),
             const SizedBox(height: 12),
@@ -181,6 +199,39 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               symbol: symbol,
               onChanged: (v) => setState(() => symbol = v),
             ),
+            if (_shortVenues.contains(venue)) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Allow short trades', style: TextStyle(fontSize: 14)),
+                subtitle: Text(
+                  _strategySupportsShort(strategies)
+                      ? 'The bot can also profit from falling prices. A short loses money '
+                          'as the price rises, with no ceiling — the stop-loss limits it.'
+                      : 'This strategy only buys, so it can\'t trade short.',
+                  style: const TextStyle(fontSize: 11, color: TradeosColors.textMuted),
+                ),
+                value: allowShort && _strategySupportsShort(strategies),
+                onChanged: _strategySupportsShort(strategies)
+                    ? (v) => setState(() => allowShort = v)
+                    : null,
+              ),
+            ],
+            if (_leverageVenues.contains(venue)) ...[
+              DropdownButtonFormField<String>(
+                value: leverage,
+                decoration: const InputDecoration(
+                  labelText: 'Leverage',
+                  helperText: 'Multiplies gains and losses. The bot exits well before liquidation.',
+                ),
+                items: const [
+                  DropdownMenuItem(value: '1', child: Text('1x (no leverage)')),
+                  DropdownMenuItem(value: '2', child: Text('2x')),
+                  DropdownMenuItem(value: '3', child: Text('3x')),
+                  DropdownMenuItem(value: '5', child: Text('5x')),
+                ],
+                onChanged: (v) => setState(() => leverage = v ?? '1'),
+              ),
+            ],
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: interval,
@@ -220,7 +271,14 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
             ),
             const SizedBox(height: 12),
             TextField(
-              decoration: const InputDecoration(labelText: 'Stop-loss %'),
+              decoration: InputDecoration(
+                labelText: 'Stop-loss %',
+                helperText: (allowShort || leverage != '1')
+                    ? 'Required. At ${leverage}x keep it below '
+                        '${(80 / (double.tryParse(leverage) ?? 1)).toStringAsFixed(1)}% '
+                        'so it fires before the liquidation guard.'
+                    : null,
+              ),
               keyboardType: TextInputType.number,
               controller: TextEditingController(text: stopLoss),
               onChanged: (v) => stopLoss = v,

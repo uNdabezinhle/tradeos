@@ -38,9 +38,27 @@ class Strategy(ABC):
     display_name: str
     param_schema: dict[str, Any]
 
+    # Whether evaluate_short() produces short entries/covers. Strategies that
+    # only accumulate (DCA) leave this False and never short.
+    supports_short: bool = False
+
     @abstractmethod
     def evaluate(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
         ...
+
+    def evaluate_short(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        """Short-side vote: ENTER_SHORT, EXIT_SHORT or HOLD."""
+        return Signal(Intent.HOLD, reason=f"{self.display_name} does not trade short")
+
+    def _mirrored_short(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        """For symmetric strategies: a bearish long-exit is a short entry and a
+        bullish long-entry is a short cover."""
+        sig = self.evaluate(candles, params)
+        if sig.intent == Intent.EXIT_LONG:
+            return Signal(Intent.ENTER_SHORT, sig.confidence, sig.reason)
+        if sig.intent == Intent.ENTER_LONG:
+            return Signal(Intent.EXIT_SHORT, sig.confidence, sig.reason)
+        return sig
 
     def validate_params(self, params: dict[str, Any]) -> dict[str, Any]:
         """Server-side validation; raise ValueError on invalid params."""
@@ -73,6 +91,11 @@ def _sma(values: list[Decimal], period: int) -> Decimal | None:
 class SmaCrossoverStrategy(Strategy):
     key = "sma_crossover"
     display_name = "SMA Crossover"
+    supports_short = True
+
+    def evaluate_short(self, candles, params):
+        return self._mirrored_short(candles, params)
+
     param_schema = {
         "fast_period": {"type": "int", "default": 50, "min": 2, "max": 200},
         "slow_period": {"type": "int", "default": 200, "min": 3, "max": 500},
@@ -118,6 +141,12 @@ class SmaCrossoverStrategy(Strategy):
 
 class RsiMeanReversionStrategy(Strategy):
     key = "rsi_mean_reversion"
+    supports_short = True
+
+    def evaluate_short(self, candles, params):
+        # Overbought → short, oversold → cover (mirror of the long rule).
+        return self._mirrored_short(candles, params)
+
     display_name = "RSI Mean Reversion"
     param_schema = {
         "period": {"type": "int", "default": 14, "min": 2, "max": 100},
@@ -182,6 +211,7 @@ class DonchianBreakoutStrategy(Strategy):
     prior M-bar low. Channels exclude the current bar so a bar can't break itself."""
 
     key = "donchian_breakout"
+    supports_short = True
     display_name = "Donchian Breakout"
     param_schema = {
         "entry_period": {"type": "int", "default": 20, "min": 2, "max": 400},
@@ -214,12 +244,31 @@ class DonchianBreakoutStrategy(Strategy):
             )
         return Signal(Intent.HOLD, reason=f"Inside channel [{lower}, {upper}]")
 
+    def evaluate_short(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        """Short a break below the entry-period low; cover above the exit-period high."""
+        params = self.validate_params(params)
+        entry_p, exit_p = params["entry_period"], params["exit_period"]
+        if len(candles) < max(entry_p, exit_p) + 1:
+            return Signal(Intent.HOLD, reason="Warmup — insufficient candles")
+        prior = candles[:-1]
+        low = min(c.low for c in prior[-entry_p:])
+        high = max(c.high for c in prior[-exit_p:])
+        close = candles[-1].close
+        if close < low:
+            return Signal(Intent.ENTER_SHORT, Decimal("1"),
+                          f"Close {close} broke below {entry_p}-bar low {low}")
+        if close > high:
+            return Signal(Intent.EXIT_SHORT, Decimal("1"),
+                          f"Close {close} broke above {exit_p}-bar high {high}")
+        return Signal(Intent.HOLD, reason=f"Inside channel [{low}, {high}]")
+
 
 class BollingerMeanReversionStrategy(Strategy):
     """Mean reversion: buy a close below the lower band, exit once price is back
     at the middle band (the moving average)."""
 
     key = "bollinger_mean_reversion"
+    supports_short = True
     display_name = "Bollinger Mean Reversion"
     param_schema = {
         "period": {"type": "int", "default": 20, "min": 5, "max": 400},
@@ -253,6 +302,28 @@ class BollingerMeanReversionStrategy(Strategy):
                 reason=f"Close {close} back at/above middle band {mid:.4f}",
             )
         return Signal(Intent.HOLD, reason=f"Between lower band {lower:.4f} and mid {mid:.4f}")
+
+    def evaluate_short(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        """Short a close above the upper band; cover back at the middle band."""
+        params = self.validate_params(params)
+        period = params["period"]
+        k = Decimal(str(params["num_std"]))
+        closes = [c.close for c in candles]
+        if len(closes) < period:
+            return Signal(Intent.HOLD, reason="Warmup — insufficient candles")
+        window = closes[-period:]
+        mid = sum(window, Decimal("0")) / Decimal(period)
+        var = sum(((x - mid) ** 2 for x in window), Decimal("0")) / Decimal(period)
+        std = var.sqrt() if var > 0 else Decimal("0")
+        upper = mid + k * std
+        close = closes[-1]
+        if std > 0 and close > upper:
+            return Signal(Intent.ENTER_SHORT, Decimal("1"),
+                          f"Close {close} above upper band {upper:.4f} ({params['num_std']}σ)")
+        if close <= mid:
+            return Signal(Intent.EXIT_SHORT, Decimal("1"),
+                          f"Close {close} back at/below middle band {mid:.4f}")
+        return Signal(Intent.HOLD, reason=f"Between mid {mid:.4f} and upper band {upper:.4f}")
 
 
 class DcaAccumulateStrategy(Strategy):
@@ -311,6 +382,7 @@ def list_strategies() -> list[dict[str, Any]]:
             "key": s.key,
             "display_name": s.display_name,
             "param_schema": s.param_schema,
+            "supports_short": s.supports_short,
         }
         for s in STRATEGY_REGISTRY.values()
     ]
