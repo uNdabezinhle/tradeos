@@ -292,6 +292,20 @@ class PaystackWebhookView(APIView):
             payload=payload if isinstance(payload, dict) else {},
         )
 
+        meta_any = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+        if event == "charge.success" and (
+            meta_any.get("purpose") == "wallet_deposit" or str(reference).startswith("dep_")
+        ):
+            from wallet.funding import confirm_deposit
+
+            confirm_deposit(reference, data)
+            return Response({"ok": True})
+        if event.startswith("transfer."):
+            from wallet.funding import handle_transfer_event
+
+            handle_transfer_event(event, data)
+            return Response({"ok": True})
+
         if event == "charge.success":
             from billing.services import activate_paid_subscription
 

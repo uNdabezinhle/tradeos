@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import '../widgets/funding_card.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key});
@@ -46,7 +47,7 @@ class _WalletScreenState extends State<WalletScreen> {
                     ),
                     const SizedBox(height: 12),
                     const Text(
-                      'Ledger balances are derived — TRADΞOS does not hold client funds. '
+                      'Ledger balances are derived from double-entry records. '
                       'Demo seed is a bookkeeping credit only.',
                       style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
                     ),
@@ -84,6 +85,8 @@ class _WalletScreenState extends State<WalletScreen> {
                 ),
               ),
             ),
+            const SizedBox(height: 16),
+            const FundingCard(),
             const SizedBox(height: 16),
             const Text('Per-bot allocation', style: TextStyle(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),

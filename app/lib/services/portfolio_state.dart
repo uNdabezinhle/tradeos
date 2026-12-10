@@ -179,6 +179,49 @@ class PortfolioState extends ChangeNotifier {
   Future<void> waiveCommission(String chargeId) async =>
       api.post('/api/v1/marketplace/charges/$chargeId/waive/');
 
+  // ------------------------------------------------------------ wallet funding
+  Future<Map<String, dynamic>> fundingOverview() async =>
+      Map<String, dynamic>.from(await api.get('/api/v1/wallet/funding/') as Map);
+
+  /// Starts a Paystack checkout; returns {deposit, authorization_url}.
+  Future<Map<String, dynamic>> startDeposit(String amountZar) async => Map<String, dynamic>.from(
+      await api.post('/api/v1/wallet/deposits/', body: {'amount_zar': amountZar}) as Map);
+
+  Future<Map<String, dynamic>> verifyDeposit(String reference) async {
+    final raw = await api.post('/api/v1/wallet/deposits/$reference/verify/');
+    await refresh();
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<List<Map<String, dynamic>>> payoutBanks() async {
+    final raw = await api.get('/api/v1/wallet/banks/') as Map;
+    return ((raw['banks'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<void> addPayoutMethod({
+    required String accountName,
+    required String accountNumber,
+    required String bankCode,
+  }) async =>
+      api.post('/api/v1/wallet/payout-methods/', body: {
+        'account_name': accountName,
+        'account_number': accountNumber,
+        'bank_code': bankCode,
+      });
+
+  Future<void> removePayoutMethod(String id) async => api.delete('/api/v1/wallet/payout-methods/$id/');
+
+  Future<void> requestWithdrawal(String amountUsdt, String payoutMethodId) async {
+    await api.post('/api/v1/wallet/withdrawals/',
+        body: {'amount_usdt': amountUsdt, 'payout_method_id': payoutMethodId});
+    await refresh();
+  }
+
+  Future<void> cancelWithdrawal(String id) async {
+    await api.post('/api/v1/wallet/withdrawals/$id/cancel/');
+    await refresh();
+  }
+
   // ------------------------------------------------------------ pools
   Map<String, dynamic> _m(dynamic raw) => Map<String, dynamic>.from(raw as Map);
 

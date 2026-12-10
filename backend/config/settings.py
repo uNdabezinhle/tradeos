@@ -278,6 +278,19 @@ BILLING_ENABLED = os.environ.get("BILLING_ENABLED", "False").lower() in ("1", "t
 PAYSTACK_SANDBOX = os.environ.get("PAYSTACK_SANDBOX", "False").lower() in ("1", "true")
 PAYSTACK_PUBLIC_KEY = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
 PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")
+
+# Wallet funding (Paystack ZAR in/out, credited as USDT). Real money needs all of
+# WALLET_FUNDING_ENABLED + BILLING_ENABLED + LEGAL_LIVE_APPROVED and a live key;
+# with a Paystack test key it runs as a sandbox.
+WALLET_FUNDING_ENABLED = os.environ.get("WALLET_FUNDING_ENABLED", "False").lower() in (
+    "1", "true",
+)
+WALLET_FX_SPREAD_PCT = os.environ.get("WALLET_FX_SPREAD_PCT", "1")
+WALLET_USDT_ZAR_FALLBACK = os.environ.get("WALLET_USDT_ZAR_FALLBACK", "")
+WALLET_MIN_DEPOSIT_ZAR = os.environ.get("WALLET_MIN_DEPOSIT_ZAR", "100")
+WALLET_MAX_DEPOSIT_ZAR = os.environ.get("WALLET_MAX_DEPOSIT_ZAR", "50000")
+WALLET_MIN_WITHDRAWAL_USDT = os.environ.get("WALLET_MIN_WITHDRAWAL_USDT", "10")
+WALLET_MAX_WITHDRAWAL_USDT_PER_DAY = os.environ.get("WALLET_MAX_WITHDRAWAL_USDT_PER_DAY", "5000")
 STRIPE_PUBLISHABLE_KEY = os.environ.get("STRIPE_PUBLISHABLE_KEY", "")
 STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
