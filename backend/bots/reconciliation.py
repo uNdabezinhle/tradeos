@@ -44,14 +44,25 @@ def reconcile_bot(bot: Bot) -> dict[str, Any]:
 
     import asyncio
 
+    async def _fetch():
+        try:
+            # Futures: the signed position (negative = short), not a wallet balance.
+            if hasattr(adapter, "position_amount"):
+                return await adapter.position_amount(bot.symbol), None
+            return None, await adapter.get_balances()
+        finally:
+            aclose = getattr(adapter, "aclose", None)
+            if callable(aclose):
+                await aclose()
+
     try:
-        balances = asyncio.run(adapter.get_balances())
+        position_qty, balances = asyncio.run(_fetch())
     except Exception as exc:
         logger.exception("Reconcile balance fetch failed")
         return {"ok": False, "error": str(exc)[:200]}
 
     base = bot.symbol.split("/")[0] if "/" in bot.symbol else bot.symbol
-    venue_qty = balances.get(base, Decimal("0"))
+    venue_qty = position_qty if position_qty is not None else balances.get(base, Decimal("0"))
     pos = Position.objects.filter(bot=bot, symbol=bot.symbol).first()
     local_qty = pos.quantity if pos else Decimal("0")
     delta = venue_qty - local_qty

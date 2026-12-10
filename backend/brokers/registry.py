@@ -34,9 +34,14 @@ def build_adapter(venue: str, mode: str, **kwargs) -> BrokerAdapter:
 
             return MetaTraderLiveAdapter(**_metatrader_kwargs(kwargs))
         if venue == "binance_futures":
-            raise BrokerError(
-                "Live futures execution isn't available yet; futures bots trade on the demo wallet.",
-                code="futures_live_unavailable",
+            from brokers.binance_futures_live import BinanceFuturesLiveAdapter
+
+            return BinanceFuturesLiveAdapter(
+                api_key=kwargs.get("api_key", ""),
+                api_secret=kwargs.get("api_secret", ""),
+                testnet=getattr(settings, "BINANCE_TESTNET", True),
+                leverage=kwargs.get("leverage") or 1,
+                stop_loss_pct=kwargs.get("stop_loss_pct"),
             )
         if venue == "binance":
             from brokers.binance_live import BinanceLiveAdapter

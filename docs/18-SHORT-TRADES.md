@@ -23,7 +23,16 @@ Every strategy votes on the long side (`evaluate`). Strategies with `supports_sh
 - Fees: entry fees now count against realised PnL, in both the engine and backtests.
 
 ## Demo-first
-Short and leveraged bots go through the same graduation as every bot, plus one more check: the liquidation guard never fired in demo. Their live probation limit is 3% (`live_max_drawdown_pct_leveraged`). **Live futures execution isn't implemented yet**: `build_adapter("binance_futures", "live")` raises `futures_live_unavailable`, and promotion lists it as a blocker. Futures bots stay on the demo wallet until signed futures orders are added.
+Short and leveraged bots go through the same graduation as every bot, plus one more check: the liquidation guard never fired in demo. Their live probation limit is 3% (`live_max_drawdown_pct_leveraged`).
+
+## Live futures (`brokers/binance_futures_live.py`)
+Live futures trading uses signed USDⓈ-M endpoints, on testnet unless `BINANCE_TESTNET=False`.
+- **Account setup:** the account must be in one-way position mode (hedge mode is refused with instructions). Each symbol is switched to **isolated** margin and set to the bot's leverage before its first order.
+- **Exits are reduce-only** and capped at the open position, so an exit can never open the opposite side. The engine flags exits explicitly (`reduce_only=True`). If the exchange shows nothing to close, the order isn't sent.
+- **Exchange-side stop:** after every entry, the bot's stop-loss is placed on Binance as `STOP_MARKET closePosition=true`, triggered on the mark price. The position is then protected between ticks; a 1h bot otherwise only checks once an hour. Stops are cancelled when the bot is flat.
+- **Exchange closes:** on each live tick, if Binance shows the position closed (our stop, or a liquidation) but TRADΞOS still holds it, the engine books the closing trade from `userTrades` first. If that trade can't be found, the bot stops with status `error` for review.
+- **Sizing and fees:** quantities round down to `stepSize`; orders below `minQty` or the minimum notional are refused before sending. Fees come from the order's own trades, with 0.05% as a fallback.
+- **Reconciliation** compares the signed exchange position (`positionRisk`) with the local one.
 
 ## Inverse ETFs
 For stock accounts without margin, the Alpaca and IBKR pair lists include inverse ETFs (SH, PSQ, DOG, RWM). They rise when their index falls, so a long-only bot can profit from drops. They drift away from the index over long holds.
