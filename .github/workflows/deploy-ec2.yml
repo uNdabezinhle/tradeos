@@ -1,0 +1,147 @@
+name: Deploy to EC2
+
+# One-button deploy: Actions → "Deploy to EC2" → Run workflow.
+# Setup (once): deploy/ec2/GITHUB_DEPLOY.md
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to deploy
+        required: true
+        default: test/integration
+      skip_tests:
+        description: Skip the backend test gate (emergencies only)
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production  # add required reviewers here to gate deploys
+    timeout-minutes: 40
+    env:
+      EC2_HOST: ${{ vars.EC2_HOST || '16.171.160.215' }}
+      EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
+      DOMAIN: ${{ vars.DEPLOY_DOMAIN || 'tradeos.ndb.de5.net' }}
+    steps:
+      - name: Check deploy key
+        env:
+          KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Secret EC2_SSH_KEY is missing. See deploy/ec2/GITHUB_DEPLOY.md"
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Record commit
+        id: rev
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # --- Gate: don't ship a red backend --------------------------------
+      - uses: actions/setup-python@v5
+        if: ${{ !inputs.skip_tests }}
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Backend tests
+        if: ${{ !inputs.skip_tests }}
+        working-directory: backend
+        run: |
+          pip install -q -r requirements.txt
+          python -m pytest -q
+
+      # --- Build the Flutter web app --------------------------------------
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.19.0"
+          channel: stable
+          cache: true
+      - name: Build web
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter build web --release --dart-define="TRADEOS_API=https://$DOMAIN"
+          tar -czf "$RUNNER_TEMP/web.tar.gz" -C build/web .
+          ls -lh "$RUNNER_TEMP/web.tar.gz"
+
+      # --- Ship ------------------------------------------------------------
+      - name: SSH setup
+        env:
+          KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::EC2_KNOWN_HOSTS not set; trusting the host key seen now (set it to pin the server's key)."
+            ssh-keyscan -T 15 -t ed25519 "$EC2_HOST" > ~/.ssh/known_hosts
+          fi
+          ssh-keygen -lf ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CFG
+          Host ec2
+            HostName $EC2_HOST
+            User $EC2_USER
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            StrictHostKeyChecking yes
+            ConnectTimeout 20
+            ServerAliveInterval 15
+            ServerAliveCountMax 8
+          CFG
+
+      - name: Upload release
+        run: |
+          ssh ec2 'mkdir -p ~/tradeos-release'
+          scp "$RUNNER_TEMP/web.tar.gz" deploy/ec2/deploy_release.sh ec2:~/tradeos-release/
+
+      - name: Deploy on server
+        env:
+          SHA: ${{ steps.rev.outputs.sha }}
+          REF: ${{ inputs.ref }}
+        run: |
+          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::Invalid branch name"; exit 1; }
+          # shellcheck disable=SC2029  # SHA/REF are meant to expand locally
+          ssh ec2 "bash ~/tradeos-release/deploy_release.sh '$SHA' '$REF' ~/tradeos-release/web.tar.gz"
+
+      # --- Verify through the public URL -------------------------------
+      - name: Smoke test
+        run: |
+          for _ in $(seq 1 12); do
+            if curl -fsS "https://$DOMAIN/api/v1/ops/health/" >/dev/null \
+               && curl -fsS "https://$DOMAIN/" | grep -qi "<html"; then
+              echo "Site healthy at https://$DOMAIN"; exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::https://$DOMAIN did not come up healthy"; exit 1
+
+      - name: Summary
+        if: always()
+        env:
+          SHA: ${{ steps.rev.outputs.sha }}
+          REF: ${{ inputs.ref }}
+        run: |
+          {
+            echo "### Deploy ${{ job.status }}"
+            echo "- Branch: \`$REF\` at \`${SHA:0:7}\`"
+            echo "- Site: https://$DOMAIN"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
