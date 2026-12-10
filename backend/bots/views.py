@@ -76,6 +76,82 @@ class BotViewSet(viewsets.ModelViewSet):
         bot.refresh_from_db()
         return Response(BotSerializer(bot, context={"request": request}).data)
 
+    @action(detail=True, methods=["get"])
+    def graduation(self, request, pk=None):
+        """Demo → live checklist, plus what else blocks promotion right now."""
+        from bots.graduation import evaluate
+
+        bot = self.get_object()
+        data = evaluate(bot)
+        data["blockers"] = self._promotion_blockers(request.user, bot) if data["eligible"] else []
+        data["can_promote"] = data["eligible"] and not data["blockers"]
+        return Response(data)
+
+    def _promotion_blockers(self, user, bot) -> list[str]:
+        from bots.live_gates import LiveGateError, assert_live_bot_ready
+
+        blockers = []
+        if not getattr(settings, "LIVE_TRADING_ENABLED", False):
+            blockers.append("Live trading is switched off on this server.")
+        try:
+            assert_live_bot_ready(user, bot)
+        except LiveGateError as exc:
+            blockers.append(str(exc))
+        if bot.venue == "paper":
+            blockers.append("Paper bots have no real exchange; recreate it on a real venue.")
+        pos = bot.positions.filter(symbol=bot.symbol).first()
+        if pos is not None and pos.quantity > 0:
+            blockers.append("Close the demo position first (liquidate or wait for an exit).")
+        return blockers
+
+    @action(detail=True, methods=["post"])
+    def promote(self, request, pk=None):
+        """Move a bot that passed every demo check onto the real account (paused)."""
+        from bots.graduation import evaluate, promote
+
+        bot = self.get_object()
+        if not request.data.get("acknowledge_live_risk"):
+            return Response(
+                {"detail": "Promotion requires explicit live-risk acknowledgement.",
+                 "code": "ack_required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        report = evaluate(bot)
+        if not report["eligible"]:
+            return Response(
+                {"detail": "This bot hasn't passed every demo check yet.",
+                 "code": "not_eligible", "checks": report["checks"]},
+                status=status.HTTP_409_CONFLICT,
+            )
+        blockers = self._promotion_blockers(request.user, bot)
+        if blockers:
+            return Response(
+                {"detail": blockers[0], "code": "blocked", "blockers": blockers},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        promote(bot)
+        self._audit(bot, "bot.promote", {"checks": report["passed"]})
+        bot.refresh_from_db()
+        return Response(BotSerializer(bot, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def demote(self, request, pk=None):
+        """Send a live bot back to the demo wallet (must be flat)."""
+        from bots.graduation import demote_to_demo
+
+        bot = self.get_object()
+        if bot.execution_mode != Bot.ExecutionMode.LIVE:
+            return Response({"detail": "Bot is already on the demo wallet."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        pos = bot.positions.filter(symbol=bot.symbol).first()
+        if pos is not None and pos.quantity > 0:
+            return Response({"detail": "Liquidate the live position before demoting."},
+                            status=status.HTTP_409_CONFLICT)
+        demote_to_demo(bot, "Moved back to demo by the user.")
+        self._audit(bot, "bot.demote")
+        bot.refresh_from_db()
+        return Response(BotSerializer(bot, context={"request": request}).data)
+
     @action(detail=True, methods=["post"])
     def pause(self, request, pk=None):
         bot = self.get_object()

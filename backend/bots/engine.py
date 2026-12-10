@@ -115,7 +115,25 @@ def _touch_bot(bot: Bot, peak: Decimal, *, clear_error: bool = True) -> None:
 
 
 def run_tick_sync(bot_id) -> dict[str, Any]:
-    """Synchronous tick entry for Celery / views / tests."""
+    """Synchronous tick entry for Celery / views / tests.
+
+    After a live bot's tick, its probation is checked: a drawdown since
+    promotion beyond the limit liquidates it and sends it back to demo.
+    """
+    result = _run_tick(bot_id)
+    try:
+        from bots.graduation import check_live_probation
+
+        probation = check_live_probation(bot_id)
+    except Exception as exc:  # never let the check break a tick
+        logger.warning("Probation check failed for %s: %s", bot_id, exc)
+        probation = None
+    if probation:
+        result = {**result, "probation": probation}
+    return result
+
+
+def _run_tick(bot_id) -> dict[str, Any]:
     try:
         bot = Bot.objects.get(id=bot_id)
     except Bot.DoesNotExist:

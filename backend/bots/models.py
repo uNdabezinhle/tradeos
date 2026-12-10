@@ -61,6 +61,11 @@ class Bot(models.Model):
     )
     last_error = models.TextField(blank=True, default="")
     last_tick_at = models.DateTimeField(null=True, blank=True)
+    # Demo-first lifecycle (bots/graduation.py)
+    demo_since = models.DateTimeField(null=True, blank=True)
+    graduated_at = models.DateTimeField(null=True, blank=True)
+    demoted_at = models.DateTimeField(null=True, blank=True)
+    demotion_reason = models.CharField(max_length=255, blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
