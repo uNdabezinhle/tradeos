@@ -3,7 +3,16 @@ import 'package:provider/provider.dart';
 
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import '../widgets/market_picker.dart';
 import '../widgets/mode_badge.dart';
+
+const _defaultSymbol = {
+  'paper': 'BTC/USDT',
+  'binance': 'BTC/USDT',
+  'luno': 'BTC/ZAR',
+  'alpaca': 'SPY/USD',
+  'ibkr': 'SPY/USD',
+};
 
 /// Four steps: strategy → market → risk → mode (mode last by design).
 class CreateBotWizard extends StatefulWidget {
@@ -157,23 +166,27 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               items: const [
                 DropdownMenuItem(value: 'paper', child: Text('Paper (synthetic)')),
                 DropdownMenuItem(value: 'binance', child: Text('Binance (shadow data)')),
-                DropdownMenuItem(value: 'alpaca', child: Text('Alpaca (scaffold)')),
-                DropdownMenuItem(value: 'luno', child: Text('Luno (public ticker)')),
-                DropdownMenuItem(value: 'ibkr', child: Text('IBKR (scaffold)')),
+                DropdownMenuItem(value: 'luno', child: Text('Luno (ZAR pairs)')),
+                DropdownMenuItem(value: 'alpaca', child: Text('Alpaca (US stocks & ETFs)')),
+                DropdownMenuItem(value: 'ibkr', child: Text('IBKR (stocks, ETFs, forex)')),
               ],
-              onChanged: (v) => setState(() => venue = v ?? 'paper'),
+              onChanged: (v) => setState(() {
+                venue = v ?? 'paper';
+                symbol = _defaultSymbol[venue] ?? 'BTC/USDT';
+              }),
             ),
             const SizedBox(height: 12),
-            TextField(
-              decoration: const InputDecoration(labelText: 'Symbol'),
-              controller: TextEditingController(text: symbol),
-              onChanged: (v) => symbol = v,
+            MarketPickerField(
+              venue: venue,
+              symbol: symbol,
+              onChanged: (v) => setState(() => symbol = v),
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: interval,
               decoration: const InputDecoration(labelText: 'Interval'),
               items: const [
+                DropdownMenuItem(value: '15m', child: Text('15 minutes')),
                 DropdownMenuItem(value: '1h', child: Text('1 hour')),
                 DropdownMenuItem(value: '4h', child: Text('4 hours')),
                 DropdownMenuItem(value: '1d', child: Text('1 day')),
@@ -231,24 +244,15 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
             const Text('Execution mode', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             const SizedBox(height: 8),
             const Text(
-              'Risking money is the final conscious act. New bots default to shadow.',
+              'Every new bot trades the demo wallet first: real prices, simulated fills, '
+              'no money at risk. It can move to your real account only after its demo '
+              'record passes the graduation checks (time in demo, completed trades, '
+              'profit after fees, drawdown, beating buy-and-hold) and you approve it.',
               style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
             ),
             const SizedBox(height: 12),
-            _modeTile('shadow', 'Shadow — real prices, synthetic fills, no money at risk'),
+            _modeTile('shadow', 'Demo — real prices, simulated fills (recommended)'),
             _modeTile('simulated', 'Simulated — fully synthetic (backtest-style)'),
-            _modeTile('live', 'Live — real orders (disabled in Phase 1)'),
-            if (mode == 'live') ...[
-              const SizedBox(height: 12),
-              CheckboxListTile(
-                value: acknowledgeLive,
-                onChanged: (v) => setState(() => acknowledgeLive = v ?? false),
-                title: const Text(
-                  'I understand live trading can lose money and that TRADΞOS does not guarantee returns.',
-                ),
-                controlAffinity: ListTileControlAffinity.leading,
-              ),
-            ],
             const SizedBox(height: 12),
             Row(
               children: [

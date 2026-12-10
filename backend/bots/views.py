@@ -76,6 +76,82 @@ class BotViewSet(viewsets.ModelViewSet):
         bot.refresh_from_db()
         return Response(BotSerializer(bot, context={"request": request}).data)
 
+    @action(detail=True, methods=["get"])
+    def graduation(self, request, pk=None):
+        """Demo → live checklist, plus what else blocks promotion right now."""
+        from bots.graduation import evaluate
+
+        bot = self.get_object()
+        data = evaluate(bot)
+        data["blockers"] = self._promotion_blockers(request.user, bot) if data["eligible"] else []
+        data["can_promote"] = data["eligible"] and not data["blockers"]
+        return Response(data)
+
+    def _promotion_blockers(self, user, bot) -> list[str]:
+        from bots.live_gates import LiveGateError, assert_live_bot_ready
+
+        blockers = []
+        if not getattr(settings, "LIVE_TRADING_ENABLED", False):
+            blockers.append("Live trading is switched off on this server.")
+        try:
+            assert_live_bot_ready(user, bot)
+        except LiveGateError as exc:
+            blockers.append(str(exc))
+        if bot.venue == "paper":
+            blockers.append("Paper bots have no real exchange; recreate it on a real venue.")
+        pos = bot.positions.filter(symbol=bot.symbol).first()
+        if pos is not None and pos.quantity > 0:
+            blockers.append("Close the demo position first (liquidate or wait for an exit).")
+        return blockers
+
+    @action(detail=True, methods=["post"])
+    def promote(self, request, pk=None):
+        """Move a bot that passed every demo check onto the real account (paused)."""
+        from bots.graduation import evaluate, promote
+
+        bot = self.get_object()
+        if not request.data.get("acknowledge_live_risk"):
+            return Response(
+                {"detail": "Promotion requires explicit live-risk acknowledgement.",
+                 "code": "ack_required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        report = evaluate(bot)
+        if not report["eligible"]:
+            return Response(
+                {"detail": "This bot hasn't passed every demo check yet.",
+                 "code": "not_eligible", "checks": report["checks"]},
+                status=status.HTTP_409_CONFLICT,
+            )
+        blockers = self._promotion_blockers(request.user, bot)
+        if blockers:
+            return Response(
+                {"detail": blockers[0], "code": "blocked", "blockers": blockers},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        promote(bot)
+        self._audit(bot, "bot.promote", {"checks": report["passed"]})
+        bot.refresh_from_db()
+        return Response(BotSerializer(bot, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def demote(self, request, pk=None):
+        """Send a live bot back to the demo wallet (must be flat)."""
+        from bots.graduation import demote_to_demo
+
+        bot = self.get_object()
+        if bot.execution_mode != Bot.ExecutionMode.LIVE:
+            return Response({"detail": "Bot is already on the demo wallet."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        pos = bot.positions.filter(symbol=bot.symbol).first()
+        if pos is not None and pos.quantity > 0:
+            return Response({"detail": "Liquidate the live position before demoting."},
+                            status=status.HTTP_409_CONFLICT)
+        demote_to_demo(bot, "Moved back to demo by the user.")
+        self._audit(bot, "bot.demote")
+        bot.refresh_from_db()
+        return Response(BotSerializer(bot, context={"request": request}).data)
+
     @action(detail=True, methods=["post"])
     def pause(self, request, pk=None):
         bot = self.get_object()
@@ -301,6 +377,98 @@ def strategies_list(request):
     return Response(list_strategies())
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def markets_list(request):
+    """Curated trading pairs for a venue, with live availability where checkable.
+
+    ``GET /api/v1/markets/?venue=binance`` →
+    ``{"venue", "label", "checked", "markets": [{symbol, base, quote, name,
+    category, available}], "venues": [...]}``
+
+    ``available`` is True/False when the venue's public market list could be
+    read (cached for an hour), or None when it can't be checked (no public
+    listing, or the venue is unreachable).
+    """
+    from brokers.markets import CATALOGUE, VENUE_LABELS, markets_for
+
+    venue = request.query_params.get("venue", "paper")
+    if venue not in CATALOGUE:
+        return Response(
+            {"detail": f"Unknown venue '{venue}'.", "venues": sorted(CATALOGUE)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    listed = _venue_listed_symbols(venue)
+    markets = []
+    for m in markets_for(venue):
+        row = m.as_dict()
+        row["available"] = None if listed is None else m.symbol in listed
+        markets.append(row)
+    return Response(
+        {
+            "venue": venue,
+            "label": VENUE_LABELS.get(venue, venue),
+            "checked": listed is not None,
+            "markets": markets,
+            "venues": [{"key": k, "label": VENUE_LABELS.get(k, k)} for k in CATALOGUE],
+        }
+    )
+
+
+def _venue_listed_symbols(venue: str) -> set[str] | None:
+    """Symbols the venue currently lists, or None if unknown. Cached 1h."""
+    from django.core.cache import cache
+
+    from brokers.markets import markets_for
+
+    if venue == "paper":
+        return {m.symbol for m in markets_for("paper")}
+    if venue not in ("binance", "luno"):
+        return None
+    key = f"venue-listed:{venue}:{getattr(settings, 'BINANCE_TESTNET', True)}"
+    cached = cache.get(key)
+    if cached is not None:
+        return set(cached)
+    try:
+        listed = _fetch_listed(venue)
+    except Exception:  # venue down or blocked: don't fail the picker
+        return None
+    cache.set(key, sorted(listed), 3600)
+    return listed
+
+
+def _fetch_listed(venue: str) -> set[str]:
+    import asyncio
+
+    import httpx
+
+    if venue == "binance":
+        from brokers.binance import ShadowBinanceAdapter
+
+        adapter = ShadowBinanceAdapter()
+
+        async def run():
+            try:
+                return {s.symbol for s in await adapter.get_symbols()}
+            finally:
+                aclose = getattr(adapter, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+
+        return asyncio.run(run())
+
+    # Luno: public tickers list every pair, e.g. {"pair": "XBTZAR"}
+    resp = httpx.get("https://api.luno.com/api/1/tickers", timeout=10)
+    resp.raise_for_status()
+    out = set()
+    for t in resp.json().get("tickers", []):
+        pair = t.get("pair", "")
+        if pair.endswith("ZAR"):
+            base = pair[:-3]
+            out.add(f"{'BTC' if base == 'XBT' else base}/ZAR")
+    return out
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def backtest_start(request):
@@ -337,6 +505,7 @@ def backtest_start(request):
         "strategy_params": data.get("strategy_params") or {},
         "symbol": data.get("symbol", "BTC/USDT"),
         "interval": data.get("interval", "1h"),
+        "venue": data.get("venue", "binance"),
         "allocation": str(allocation),
         "max_position_pct": str(max_position_pct),
         "stop_loss_pct": str(stop_loss_pct) if stop_loss_pct is not None else None,
@@ -402,7 +571,14 @@ def backtest_grid(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    candles = generate_synthetic_candles(n=int(data.get("bars", 200)))
+    from brokers.markets import synthetic_seed, synthetic_start_price
+
+    grid_symbol = data.get("symbol", "BTC/USDT")
+    candles = generate_synthetic_candles(
+        n=int(data.get("bars", 200)),
+        start_price=synthetic_start_price(grid_symbol),
+        seed=synthetic_seed(grid_symbol),
+    )
     try:
         result = run_param_grid(
             strategy_key=strategy_key,

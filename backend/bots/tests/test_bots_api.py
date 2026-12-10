@@ -54,7 +54,8 @@ def test_create_bot_defaults_to_shadow(auth_client):
 
 
 @pytest.mark.django_db
-def test_live_without_ack_rejected(auth_client, settings):
+def test_new_bots_cannot_start_live(auth_client, settings):
+    """Demo-first: live is reached via /promote/, never at creation."""
     settings.LIVE_TRADING_ENABLED = True
     resp = auth_client.post(
         "/api/v1/bots/",
@@ -71,7 +72,7 @@ def test_live_without_ack_rejected(auth_client, settings):
         format="json",
     )
     assert resp.status_code == 400
-    assert "acknowledge_live_risk" in str(resp.data)
+    assert "demo wallet" in str(resp.data["execution_mode"])
 
 
 @pytest.mark.django_db

@@ -55,16 +55,9 @@ class AlpacaAdapter(BrokerAdapter):
         return h
 
     async def get_symbols(self) -> list[SymbolSpec]:
-        return [
-            SymbolSpec(
-                symbol="AAPL/USD",
-                base="AAPL",
-                quote="USD",
-                min_quantity=Decimal("1"),
-                step_size=Decimal("1"),
-                min_notional=Decimal("1"),
-            )
-        ]
+        from brokers.markets import markets_for
+
+        return [m.spec() for m in markets_for("alpaca")]
 
     async def get_quote(self, symbol: str) -> Quote:
         # Without keys, return synthetic for scaffold tests
