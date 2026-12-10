@@ -202,6 +202,21 @@ CATALOGUE: dict[str, list[Market]] = {
 # Venues where bots may hold negative positions (short) and use leverage.
 SHORT_VENUES = {"binance_futures", "paper", "metatrader"}
 LEVERAGE_VENUES = {"binance_futures", "metatrader"}
+# Rough round-trip trading cost (fees both sides + typical spread), in percent.
+# Scalping targets must clear this by a margin or the fees eat the edge.
+ROUND_TRIP_COST_PCT = {
+    "paper": Decimal("0.2"),
+    "binance": Decimal("0.2"),
+    "binance_futures": Decimal("0.1"),
+    "luno": Decimal("0.2"),
+    "alpaca": Decimal("0.05"),
+    "ibkr": Decimal("0.05"),
+    "metatrader": Decimal("0.03"),
+}
+SCALP_INTERVALS = {"1m", "5m"}
+SCALP_MIN_EDGE_MULTIPLE = Decimal("2")  # take-profit ≥ 2× round-trip cost
+ALLOWED_INTERVALS = ("1m", "5m", "15m", "1h", "4h", "1d")
+
 # Venues whose market data needs the user's own credentials (no public feed).
 CREDENTIAL_DATA_VENUES = {"metatrader"}
 MAX_LEVERAGE = 5

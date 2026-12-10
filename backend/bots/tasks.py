@@ -69,13 +69,55 @@ def dispatch_ticks():
     return {"dispatched": dispatched, "skipped_not_due": skipped}
 
 
+@shared_task(bind=True)
+def risk_check_bot(self, bot_id: str):
+    """Fast exit check for one bot; shares the tick lock so it never overlaps a tick."""
+    lock_key = f"tick-lock:{bot_id}"
+    if not cache.add(lock_key, self.request.id or "1", timeout=LOCK_TTL):
+        return {"ok": False, "error": "lock_not_acquired"}
+    try:
+        from bots.engine import run_risk_check_sync
+
+        return run_risk_check_sync(bot_id)
+    finally:
+        cache.delete(lock_key)
+
+
+@shared_task
+def fast_risk_checks():
+    """Every ~10s: scalping bots with an open position get their exits checked
+    on the live price instead of waiting for the next candle."""
+    from django.db.models import Q
+
+    from bots.engine import FAST_RISK_INTERVALS
+    from bots.models import Bot
+
+    if cache.get("global_beat_paused"):
+        return {"dispatched": 0, "paused": True}
+    bots = (
+        Bot.objects.filter(status=Bot.Status.RUNNING)
+        .filter(Q(interval__in=FAST_RISK_INTERVALS) | Q(max_hold_minutes__isnull=False))
+        .filter(positions__quantity__isnull=False)
+        .exclude(positions__quantity=0)
+        .values_list("id", flat=True)
+        .distinct()
+    )
+    n = 0
+    for bot_id in bots:
+        risk_check_bot.delay(str(bot_id))
+        n += 1
+    return {"dispatched": n}
+
+
 def _two_way_kwargs(payload: dict) -> dict:
     """allow_short / leverage / funding for backtests (futures default funding)."""
     from decimal import Decimal
 
     lev = Decimal(str(payload.get("leverage", "1") or "1"))
     default_funding = "0.0001" if payload.get("venue") == "binance_futures" else "0"
+    hold = payload.get("max_hold_minutes")
     return {
+        "max_hold_seconds": int(hold) * 60 if hold else None,
         "allow_short": bool(payload.get("allow_short", False)),
         "leverage": max(Decimal("1"), min(lev, Decimal("5"))),
         "funding_rate_8h": Decimal(str(payload.get("funding_rate_8h", default_funding))),
@@ -94,6 +136,7 @@ def _load_candles(payload: dict):
             n=int(payload.get("bars", 500)),
             start_price=synthetic_start_price(symbol),
             seed=synthetic_seed(symbol),
+            step_seconds=INTERVAL_SECONDS.get(payload.get("interval", "1h"), 3600),
         )
 
     if payload.get("use_synthetic", True):

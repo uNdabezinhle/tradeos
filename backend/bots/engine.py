@@ -73,6 +73,86 @@ ORDER_SIDE = {
 FUNDING_PERIOD_SECONDS = 8 * 3600
 
 
+def _hold_fields(bot: Bot, pos: Position) -> dict[str, int | None]:
+    held = None
+    if pos.quantity != 0 and pos.opened_at is not None:
+        held = int((timezone.now() - pos.opened_at).total_seconds())
+    return {
+        "held_seconds": held,
+        "max_hold_seconds": bot.max_hold_minutes * 60 if bot.max_hold_minutes else None,
+    }
+
+
+# Intervals short enough that waiting for the next candle to check exits is
+# too slow: their stop-loss / take-profit / max hold are also checked on the
+# live price every few seconds (bots.tasks.fast_risk_checks).
+FAST_RISK_INTERVALS = {"1m", "5m"}
+
+
+def run_risk_check_sync(bot_id) -> dict[str, Any]:
+    """Between-candle protection for scalping bots: check only the forced exits
+    (stop-loss, take-profit, liquidation guard, max hold) on the live price and
+    close the position if one fires. Strategy entries still wait for candles."""
+    try:
+        bot = Bot.objects.get(id=bot_id)
+    except Bot.DoesNotExist:
+        return {"ok": False, "error": "bot_not_found"}
+    if bot.status != Bot.Status.RUNNING:
+        return {"ok": False, "error": "not_running"}
+    pos = _position_for(bot)
+    if pos.quantity == 0:
+        return {"ok": True, "exit": False}
+    try:
+        adapter = _build_adapter_for_bot(bot)
+        quote = _await(adapter, adapter.get_quote(bot.symbol))
+    except Exception as exc:  # transient venue issue: the next check retries
+        return {"ok": False, "error": str(exc)[:200]}
+    mark = quote.mid
+    equity = _equity(bot, pos, mark)
+    peak = max(bot.peak_equity or Decimal("0"), equity)
+    ctx = RiskContext(
+        allocation=bot.allocation, cash=bot.allocation, position_quantity=pos.quantity,
+        average_entry=pos.average_entry, mark_price=mark, peak_equity=peak, equity=equity,
+        max_position_pct=bot.max_position_pct, stop_loss_pct=bot.stop_loss_pct,
+        take_profit_pct=bot.take_profit_pct, max_drawdown_pct=bot.max_drawdown_pct,
+        leverage=bot.leverage or Decimal("1"), **_hold_fields(bot, pos),
+    )
+    decision = risk_manager.forced_exit(ctx)
+    if decision is None:
+        return {"ok": True, "exit": False, "mark": str(mark)}
+
+    extra = {}
+    if getattr(adapter, "supports_reduce_only", False):
+        extra["reduce_only"] = True
+    bucket = int(timezone.now().timestamp()) // 10
+    coid = client_order_id(bot.id, f"{decision.intent.value}-risk", bucket)
+    try:
+        order = _await(adapter, adapter.place_order(
+            symbol=bot.symbol, side=ORDER_SIDE[decision.intent], quantity=abs(pos.quantity),
+            client_order_id=coid, **extra,
+        ))
+    except BrokerError as exc:
+        bot.last_error = str(exc)[:2000]
+        bot.save(update_fields=["last_error", "updated_at"])
+        return {"ok": False, "error": str(exc)}
+    _apply_fill(bot, pos, order, decision.reason)
+    pos = _position_for(bot)
+    equity = _equity(bot, pos, mark)
+    _snapshot(bot, equity, mark)
+    bot.peak_equity = max(peak, equity)
+    bot.save(update_fields=["peak_equity", "updated_at"])
+    result = {
+        "ok": True, "exit": True, "bot_id": str(bot.id), "intent": decision.intent.value,
+        "allowed": True, "reason": decision.reason, "equity": str(equity), "mark": str(mark),
+        "position": str(pos.quantity),
+        "fill": {"client_order_id": order.client_order_id, "price": str(order.price),
+                 "quantity": str(order.quantity), "side": order.side.value,
+                 "intent": decision.intent.value},
+    }
+    _publish_tick(bot, result)
+    return result
+
+
 def _sync_exchange_closes(bot: Bot, pos: Position, adapter) -> dict[str, Any] | None:
     """Book a position the exchange closed on its own (our protective stop, or a
     liquidation) before deciding anything, so an "exit" can't open a reverse
@@ -205,6 +285,8 @@ def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
         old = pos.quantity
         if old == 0 or (old > 0) == (signed > 0):
             # Opening or adding (long buy / short sell): blend the entry price.
+            if old == 0:
+                pos.opened_at = timezone.now()
             new_qty = old + signed
             pos.average_entry = (
                 pos.average_entry * abs(old) + order.price * order.quantity
@@ -223,8 +305,10 @@ def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
             if remainder > 0:  # crossed through flat: the rest opens the other side
                 pos.quantity = remainder if signed > 0 else -remainder
                 pos.average_entry = order.price
+                pos.opened_at = timezone.now()
             elif pos.quantity == 0:
                 pos.average_entry = Decimal("0")
+                pos.opened_at = None
         pos.save()
 
 
@@ -325,6 +409,7 @@ def _run_tick(bot_id) -> dict[str, Any]:
         take_profit_pct=bot.take_profit_pct,
         max_drawdown_pct=bot.max_drawdown_pct,
         leverage=bot.leverage or Decimal("1"),
+        **_hold_fields(bot, pos),
     )
 
     strategy = get_strategy(bot.strategy_key)

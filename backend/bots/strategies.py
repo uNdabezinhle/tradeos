@@ -360,12 +360,95 @@ class DcaAccumulateStrategy(Strategy):
         )
 
 
+def _ema(values: list[Decimal], period: int) -> list[Decimal]:
+    """EMA series aligned to ``values`` (seeded with the first SMA)."""
+    if len(values) < period:
+        return []
+    k = Decimal(2) / Decimal(period + 1)
+    ema = sum(values[:period], Decimal("0")) / Decimal(period)
+    out = [ema]
+    for v in values[period:]:
+        ema = (v - ema) * k + ema
+        out.append(ema)
+    return out
+
+
+class EmaScalpStrategy(Strategy):
+    """Scalping: trade fast EMA crosses on short candles, filtered by RSI so it
+    joins momentum but skips exhausted moves. Built for 1m/5m bots that exit
+    mainly through tight take-profit, stop-loss and a maximum hold time."""
+
+    key = "ema_scalp"
+    display_name = "EMA Scalper"
+    supports_short = True
+    param_schema = {
+        "fast_period": {"type": "int", "default": 9, "min": 2, "max": 50},
+        "slow_period": {"type": "int", "default": 21, "min": 3, "max": 200},
+        "rsi_period": {"type": "int", "default": 7, "min": 2, "max": 50},
+        "rsi_long_min": {"type": "float", "default": 50.0, "min": 0, "max": 100},
+        "rsi_long_max": {"type": "float", "default": 75.0, "min": 0, "max": 100},
+    }
+
+    def _cross(self, candles, params):
+        params = self.validate_params(params)
+        if params["fast_period"] >= params["slow_period"]:
+            raise ValueError("fast_period must be < slow_period")
+        closes = [c.close for c in candles]
+        need = params["slow_period"] + 2
+        if len(closes) < max(need, params["rsi_period"] + 2):
+            return None, None, params
+        fast = _ema(closes, params["fast_period"])
+        slow = _ema(closes, params["slow_period"])
+        f_now, f_prev = fast[-1], fast[-2]
+        s_now, s_prev = slow[-1], slow[-2]
+        rsi = RsiMeanReversionStrategy._rsi(closes, params["rsi_period"])
+        if f_prev <= s_prev and f_now > s_now:
+            return "up", rsi, params
+        if f_prev >= s_prev and f_now < s_now:
+            return "down", rsi, params
+        return "none", rsi, params
+
+    def evaluate(self, candles, params):
+        cross, rsi, p = self._cross(candles, params)
+        if cross is None:
+            return Signal(Intent.HOLD, reason="Warmup — insufficient candles")
+        if cross == "up":
+            if Decimal(str(p["rsi_long_min"])) <= rsi <= Decimal(str(p["rsi_long_max"])):
+                return Signal(Intent.ENTER_LONG, Decimal("1"),
+                              f"EMA{p['fast_period']} crossed above EMA{p['slow_period']}, "
+                              f"RSI {rsi:.1f}")
+            return Signal(Intent.HOLD, reason=f"Cross up but RSI {rsi:.1f} outside band")
+        if cross == "down":
+            return Signal(Intent.EXIT_LONG, Decimal("1"),
+                          f"EMA{p['fast_period']} crossed below EMA{p['slow_period']}")
+        return Signal(Intent.HOLD, reason="No EMA cross")
+
+    def evaluate_short(self, candles, params):
+        cross, rsi, p = self._cross(candles, params)
+        if cross is None:
+            return Signal(Intent.HOLD, reason="Warmup — insufficient candles")
+        # Mirror of the long RSI band: short momentum, but not already oversold.
+        lo = Decimal("100") - Decimal(str(p["rsi_long_max"]))
+        hi = Decimal("100") - Decimal(str(p["rsi_long_min"]))
+        if cross == "down":
+            if lo <= rsi <= hi:
+                return Signal(Intent.ENTER_SHORT, Decimal("1"),
+                              f"EMA{p['fast_period']} crossed below EMA{p['slow_period']}, "
+                              f"RSI {rsi:.1f}")
+            return Signal(Intent.HOLD, reason=f"Cross down but RSI {rsi:.1f} outside band")
+        if cross == "up":
+            return Signal(Intent.EXIT_SHORT, Decimal("1"),
+                          f"EMA{p['fast_period']} crossed above EMA{p['slow_period']}")
+        return Signal(Intent.HOLD, reason="No EMA cross")
+
+
 STRATEGY_REGISTRY: dict[str, Strategy] = {
     SmaCrossoverStrategy.key: SmaCrossoverStrategy(),
     RsiMeanReversionStrategy.key: RsiMeanReversionStrategy(),
     DonchianBreakoutStrategy.key: DonchianBreakoutStrategy(),
     BollingerMeanReversionStrategy.key: BollingerMeanReversionStrategy(),
     DcaAccumulateStrategy.key: DcaAccumulateStrategy(),
+    EmaScalpStrategy.key: EmaScalpStrategy(),
 }
 
 

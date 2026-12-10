@@ -61,6 +61,7 @@ class BotSerializer(serializers.ModelSerializer):
             "execution_mode",
             "allow_short",
             "leverage",
+            "max_hold_minutes",
             "acknowledge_live_risk",
             "status",
             "last_error",
@@ -179,6 +180,7 @@ class BotSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"strategy_params": [str(exc)]}) from exc
 
         self._validate_two_way(attrs, strategy_key)
+        self._validate_scalping(attrs)
 
         # Tier limits
         user = self.context["request"].user
@@ -191,6 +193,46 @@ class BotSerializer(serializers.ModelSerializer):
             except TierLimitError as exc:
                 raise serializers.ValidationError({"detail": [str(exc)]}) from exc
         return attrs
+
+    def _validate_scalping(self, attrs):
+        """1m/5m bots need tight exits, and a take-profit that clears trading
+        costs; otherwise fees eat every win."""
+        from brokers.markets import (
+            ALLOWED_INTERVALS,
+            ROUND_TRIP_COST_PCT,
+            SCALP_INTERVALS,
+            SCALP_MIN_EDGE_MULTIPLE,
+        )
+
+        inst = self.instance
+
+        def cur(name, default=None):
+            return attrs.get(name, getattr(inst, name, default) if inst else default)
+
+        interval = cur("interval", "1h")
+        errors = {}
+        if interval not in ALLOWED_INTERVALS:
+            errors["interval"] = [f"Interval must be one of {', '.join(ALLOWED_INTERVALS)}."]
+        hold = cur("max_hold_minutes")
+        if hold is not None and not (1 <= int(hold) <= 1440):
+            errors["max_hold_minutes"] = ["Max hold must be between 1 and 1440 minutes."]
+        if interval in SCALP_INTERVALS and not errors:
+            stop, take = cur("stop_loss_pct"), cur("take_profit_pct")
+            if stop is None:
+                errors["stop_loss_pct"] = ["Scalping bots (1m/5m) need a stop-loss."]
+            if take is None:
+                errors["take_profit_pct"] = ["Scalping bots (1m/5m) need a take-profit."]
+            else:
+                venue = cur("venue", "paper")
+                cost = ROUND_TRIP_COST_PCT.get(venue, Decimal("0.2"))
+                floor = cost * SCALP_MIN_EDGE_MULTIPLE
+                if Decimal(str(take)) < floor:
+                    errors["take_profit_pct"] = [
+                        f"On {venue} a round trip costs about {cost}% in fees and spread, so a "
+                        f"scalping take-profit must be at least {floor}%."
+                    ]
+        if errors:
+            raise serializers.ValidationError(errors)
 
     def _validate_two_way(self, attrs, strategy_key):
         """Shorts and leverage only where the venue supports them, with a

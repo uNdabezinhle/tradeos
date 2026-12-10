@@ -63,6 +63,8 @@ class Bot(models.Model):
     last_tick_at = models.DateTimeField(null=True, blank=True)
     # Two-way trading (futures/paper). leverage scales the position cap; spot = 1.
     allow_short = models.BooleanField(default=False)
+    # Scalping: force an exit once a position has been open this long.
+    max_hold_minutes = models.PositiveIntegerField(null=True, blank=True)
     leverage = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("1"))
     # Demo-first lifecycle (bots/graduation.py)
     demo_since = models.DateTimeField(null=True, blank=True)
@@ -96,6 +98,7 @@ class Position(models.Model):
     realised_pnl = models.DecimalField(
         max_digits=32, decimal_places=12, default=Decimal("0")
     )
+    opened_at = models.DateTimeField(null=True, blank=True)  # when it left flat
     # Simulated futures funding folded into realised_pnl, tracked for display.
     funding_pnl = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
     updated_at = models.DateTimeField(auto_now=True)
