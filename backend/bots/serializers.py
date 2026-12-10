@@ -37,6 +37,22 @@ class BotSerializer(serializers.ModelSerializer):
         max_digits=8, decimal_places=4, required=False, default=Decimal("20.00")
     )
     acknowledge_live_risk = serializers.BooleanField(write_only=True, required=False)
+    # Start from one of the default indicator configurations (bots/presets.py);
+    # any field sent explicitly overrides the preset's value.
+    preset = serializers.CharField(write_only=True, required=False)
+
+    def to_internal_value(self, data):
+        key = data.get("preset") if hasattr(data, "get") else None
+        if key:
+            from bots.presets import PRESETS_BY_KEY, bot_fields
+
+            if key not in PRESETS_BY_KEY:
+                raise serializers.ValidationError(
+                    {"preset": [f"Unknown preset. Choose one of: {', '.join(PRESETS_BY_KEY)}."]}
+                )
+            merged = {**bot_fields(key), **{k: v for k, v in data.items()}}
+            data = merged
+        return super().to_internal_value(data)
     equity = serializers.SerializerMethodField()
     position_quantity = serializers.SerializerMethodField()
     unrealised_pnl = serializers.SerializerMethodField()
@@ -63,6 +79,7 @@ class BotSerializer(serializers.ModelSerializer):
             "leverage",
             "max_hold_minutes",
             "acknowledge_live_risk",
+            "preset",
             "status",
             "last_error",
             "last_tick_at",
@@ -277,6 +294,7 @@ class BotSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         validated_data.pop("acknowledge_live_risk", None)
+        validated_data.pop("preset", None)
         # Default SHADOW (FR-023)
         validated_data.setdefault("execution_mode", Bot.ExecutionMode.SHADOW)
         from django.utils import timezone
@@ -289,6 +307,7 @@ class BotSerializer(serializers.ModelSerializer):
 
     def update(self, instance, validated_data):
         validated_data.pop("acknowledge_live_risk", None)
+        validated_data.pop("preset", None)
         if instance.status == Bot.Status.RUNNING:
             # Only risk limits editable while paused (E4-05)
             raise serializers.ValidationError(

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/market_picker.dart';
+import '../widgets/preset_picker.dart';
 import '../widgets/mode_badge.dart';
 import '../widgets/pnl_text.dart';
 
@@ -37,6 +38,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
   bool realHistory = false;
   bool allowShort = false;
   String interval = '1h';
+  Map<String, dynamic>? preset;
   bool busy = false;
   bool gridMode = false;
   bool walkMode = false;
@@ -51,6 +53,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final p = context.read<PortfolioState>();
       if (p.strategies.isEmpty) p.refresh();
+      p.loadPresets().catchError((_) => <Map<String, dynamic>>[]);
     });
   }
 
@@ -59,7 +62,22 @@ class _BacktestScreenState extends State<BacktestScreen> {
     return live.isEmpty ? _fallbackStrategies : live;
   }
 
+  /// Preset risk settings override the scalping defaults below.
+  Map<String, dynamic> _presetRisk() {
+    final p = preset;
+    if (p == null || p['strategy_key'] != strategyKey) return {};
+    final r = Map<String, dynamic>.from(p['risk'] as Map? ?? {});
+    return {
+      for (final k in ['max_position_pct', 'stop_loss_pct', 'take_profit_pct', 'max_hold_minutes'])
+        if (r[k] != null) k: r[k],
+    };
+  }
+
   Map<String, dynamic> _paramsFor(String key) {
+    final p = preset;
+    if (p != null && p['strategy_key'] == key) {
+      return Map<String, dynamic>.from(p['strategy_params'] as Map? ?? {});
+    }
     final override = _backtestParamOverrides[key];
     if (override != null) return Map<String, dynamic>.from(override);
     final match = context
@@ -86,6 +104,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
           'stop_loss_pct': '0.4',
           'max_hold_minutes': interval == '1m' ? 15 : 60,
         },
+        ..._presetRisk(),
       };
 
   Future<void> _run() async {
@@ -165,6 +184,22 @@ class _BacktestScreenState extends State<BacktestScreen> {
             style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
           ),
           const SizedBox(height: 16),
+          PresetPicker(
+            selectedKey: preset?['key']?.toString(),
+            onSelected: busy
+                ? (_) {}
+                : (p) => setState(() {
+                      preset = p;
+                      strategyKey = '${p['strategy_key']}';
+                      interval = '${p['interval']}';
+                      allowShort = p['allow_short'] == true && _twoWay(venue);
+                      gridMode = false;
+                      result = null;
+                      gridResult = null;
+                      walkResult = null;
+                    }),
+          ),
+          const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             value: strategyKey,
             decoration: const InputDecoration(labelText: 'Strategy'),
@@ -179,6 +214,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
                 ? null
                 : (v) => setState(() {
                       strategyKey = v ?? strategyKey;
+                      preset = null;
                       if (strategyKey != 'sma_crossover') gridMode = false;
                     }),
           ),

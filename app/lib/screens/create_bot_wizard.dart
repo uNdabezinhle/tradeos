@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/market_picker.dart';
+import '../widgets/preset_picker.dart';
 import '../widgets/mode_badge.dart';
 
 const _defaultSymbol = {
@@ -60,6 +61,7 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
   bool allowShort = false;
   String leverage = '1';
   String maxHold = '';
+  String? presetKey;
   String allocAmount = '1000';
   bool busy = false;
   String? error;
@@ -70,6 +72,26 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final p = context.read<PortfolioState>();
       if (p.strategies.isEmpty) p.refresh();
+      p.loadPresets().catchError((_) => <Map<String, dynamic>>[]);
+    });
+  }
+
+  void _applyPreset(Map<String, dynamic> p) {
+    final risk = Map<String, dynamic>.from(p['risk'] as Map? ?? {});
+    String str(dynamic v) => v == null ? '' : '$v';
+    setState(() {
+      presetKey = '${p['key']}';
+      strategyKey = '${p['strategy_key']}';
+      params = Map<String, dynamic>.from(p['strategy_params'] as Map? ?? {});
+      interval = '${p['interval']}';
+      maxPosition = str(risk['max_position_pct']);
+      stopLoss = str(risk['stop_loss_pct']);
+      takeProfit = str(risk['take_profit_pct']);
+      maxDd = str(risk['max_drawdown_pct']);
+      maxHold = str(risk['max_hold_minutes']);
+      allowShort = p['allow_short'] == true;
+      if (name.isEmpty) name = '${p['name']}';
+      error = null;
     });
   }
 
@@ -147,6 +169,14 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               onChanged: (v) => name = v,
             ),
             const SizedBox(height: 12),
+            PresetPicker(
+              selectedKey: presetKey,
+              onSelected: _applyPreset,
+            ),
+            const SizedBox(height: 8),
+            const Text('Or pick a strategy and tune it yourself',
+                style: TextStyle(color: TradeosColors.textMuted, fontSize: 12)),
+            const SizedBox(height: 8),
             ...strategies.map((s) {
               final key = s['key'].toString();
               final selected = strategyKey == key;
@@ -158,6 +188,7 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
                   trailing: selected ? const Icon(Icons.check, color: TradeosColors.accent) : null,
                   onTap: () {
                     setState(() {
+                      presetKey = null;
                       strategyKey = key;
                       final schema = Map<String, dynamic>.from(s['param_schema'] as Map? ?? {});
                       params = {

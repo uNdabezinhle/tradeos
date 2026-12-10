@@ -373,6 +373,15 @@ class BotViewSet(viewsets.ModelViewSet):
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
+def presets_list(request):
+    """The five default indicator configurations (bots/presets.py)."""
+    from bots.presets import list_presets
+
+    return Response(list_presets())
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def strategies_list(request):
     return Response(list_strategies())
 

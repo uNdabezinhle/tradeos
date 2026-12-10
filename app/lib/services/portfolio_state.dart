@@ -101,6 +101,16 @@ class PortfolioState extends ChangeNotifier {
   }
 
   final Map<String, Map<String, dynamic>> _marketsCache = {};
+  List<Map<String, dynamic>> presets = [];
+
+  /// The five default indicator configurations (`GET /presets/`).
+  Future<List<Map<String, dynamic>>> loadPresets() async {
+    if (presets.isNotEmpty) return presets;
+    final raw = await api.get('/api/v1/presets/');
+    presets = _asList(raw);
+    notifyListeners();
+    return presets;
+  }
 
   /// Curated trading pairs for a venue (`GET /markets/?venue=`), cached per session.
   Future<Map<String, dynamic>> markets(String venue, {bool force = false}) async {
