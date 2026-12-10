@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../services/api_client.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import '../widgets/graduation_card.dart';
 import '../widgets/mode_badge.dart';
 
 class BotDetailScreen extends StatefulWidget {
@@ -384,6 +385,14 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                             ),
                           ),
                         ),
+                  ],
+                  if (mode == 'shadow' || mode == 'live') ...[
+                    const SizedBox(height: 16),
+                    GraduationCard(
+                      key: ValueKey('grad-$mode'),
+                      botId: widget.botId,
+                      onChanged: _load,
+                    ),
                   ],
                   if (mode == 'shadow') ...[
                     const SizedBox(height: 16),

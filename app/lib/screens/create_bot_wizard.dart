@@ -244,24 +244,15 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
             const Text('Execution mode', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             const SizedBox(height: 8),
             const Text(
-              'Risking money is the final conscious act. New bots default to shadow.',
+              'Every new bot trades the demo wallet first: real prices, simulated fills, '
+              'no money at risk. It can move to your real account only after its demo '
+              'record passes the graduation checks (time in demo, completed trades, '
+              'profit after fees, drawdown, beating buy-and-hold) and you approve it.',
               style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
             ),
             const SizedBox(height: 12),
-            _modeTile('shadow', 'Shadow — real prices, synthetic fills, no money at risk'),
+            _modeTile('shadow', 'Demo — real prices, simulated fills (recommended)'),
             _modeTile('simulated', 'Simulated — fully synthetic (backtest-style)'),
-            _modeTile('live', 'Live — real orders (disabled in Phase 1)'),
-            if (mode == 'live') ...[
-              const SizedBox(height: 12),
-              CheckboxListTile(
-                value: acknowledgeLive,
-                onChanged: (v) => setState(() => acknowledgeLive = v ?? false),
-                title: const Text(
-                  'I understand live trading can lose money and that TRADΞOS does not guarantee returns.',
-                ),
-                controlAffinity: ListTileControlAffinity.leading,
-              ),
-            ],
             const SizedBox(height: 12),
             Row(
               children: [

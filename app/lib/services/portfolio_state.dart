@@ -111,6 +111,22 @@ class PortfolioState extends ChangeNotifier {
     return data;
   }
 
+  /// Demo → live checklist (`GET /bots/{id}/graduation/`).
+  Future<Map<String, dynamic>> graduation(String botId) async {
+    final raw = await api.get('/api/v1/bots/$botId/graduation/');
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<void> promoteBot(String botId) async {
+    await api.post('/api/v1/bots/$botId/promote/', body: {'acknowledge_live_risk': true});
+    await refresh();
+  }
+
+  Future<void> demoteBot(String botId) async {
+    await api.post('/api/v1/bots/$botId/demote/');
+    await refresh();
+  }
+
   /// Shadow vs backtest replay over the same candles (422 when unavailable).
   Future<Map<String, dynamic>> drift(String botId, {int days = 30}) async {
     final raw = await api.get('/api/v1/bots/$botId/drift/?days=$days');

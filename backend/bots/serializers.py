@@ -63,6 +63,10 @@ class BotSerializer(serializers.ModelSerializer):
             "status",
             "last_error",
             "last_tick_at",
+            "demo_since",
+            "graduated_at",
+            "demoted_at",
+            "demotion_reason",
             "equity",
             "position_quantity",
             "unrealised_pnl",
@@ -75,6 +79,10 @@ class BotSerializer(serializers.ModelSerializer):
             "status",
             "last_error",
             "last_tick_at",
+            "demo_since",
+            "graduated_at",
+            "demoted_at",
+            "demotion_reason",
             "equity",
             "position_quantity",
             "unrealised_pnl",
@@ -124,6 +132,18 @@ class BotSerializer(serializers.ModelSerializer):
             "execution_mode",
             getattr(self.instance, "execution_mode", Bot.ExecutionMode.SHADOW),
         )
+        currently_live = getattr(self.instance, "execution_mode", None) == Bot.ExecutionMode.LIVE
+        if mode == Bot.ExecutionMode.LIVE and not currently_live:
+            # Demo-first: a bot reaches the real account only via /promote/,
+            # after its demo record passes the graduation checks.
+            raise serializers.ValidationError(
+                {
+                    "execution_mode": [
+                        "New bots start on the demo wallet. Once the bot's demo record "
+                        "passes the graduation checks, promote it to live from the bot page."
+                    ]
+                }
+            )
         if mode == Bot.ExecutionMode.LIVE:
             if not attrs.get("acknowledge_live_risk") and not getattr(
                 self.instance, "execution_mode", None
@@ -172,6 +192,9 @@ class BotSerializer(serializers.ModelSerializer):
         validated_data.pop("acknowledge_live_risk", None)
         # Default SHADOW (FR-023)
         validated_data.setdefault("execution_mode", Bot.ExecutionMode.SHADOW)
+        from django.utils import timezone
+
+        validated_data["demo_since"] = timezone.now()
         validated_data["owner"] = self.context["request"].user
         # Capital moves only via wallet.allocate (ledger). Field starts at zero.
         validated_data["allocation"] = Decimal("0")
