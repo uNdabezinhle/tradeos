@@ -28,10 +28,12 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   Future<void> _load() async {
     try {
       final d = await context.read<PortfolioState>().marketplaceListings(sort: sort);
-      if (mounted) setState(() {
+      if (mounted) {
+        setState(() {
         data = d;
         error = null;
-      });
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => error = e is ApiException ? e.message : e.toString());
     }
@@ -205,10 +207,12 @@ class _ListingDetailScreenState extends State<ListingDetailScreen> {
       await context.read<PortfolioState>().updateListing('${widget.listing['id']}', {'status': status});
       if (mounted) Navigator.of(context).pop();
     } catch (e) {
-      if (mounted) setState(() {
+      if (mounted) {
+        setState(() {
         message = e.toString();
         busy = false;
-      });
+        });
+      }
     }
   }
 
@@ -301,10 +305,12 @@ class _MarketplaceEarningsScreenState extends State<MarketplaceEarningsScreen> {
     try {
       final e = await p.marketplaceEarnings();
       final c = await p.marketplaceCopies();
-      if (mounted) setState(() {
+      if (mounted) {
+        setState(() {
         earnings = e;
         copies = c;
-      });
+        });
+      }
     } catch (e) {
       if (mounted) setState(() => error = e.toString());
     }
