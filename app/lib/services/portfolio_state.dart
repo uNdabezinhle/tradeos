@@ -100,6 +100,17 @@ class PortfolioState extends ChangeNotifier {
     return _asList(raw);
   }
 
+  final Map<String, Map<String, dynamic>> _marketsCache = {};
+
+  /// Curated trading pairs for a venue (`GET /markets/?venue=`), cached per session.
+  Future<Map<String, dynamic>> markets(String venue, {bool force = false}) async {
+    if (!force && _marketsCache.containsKey(venue)) return _marketsCache[venue]!;
+    final raw = await api.get('/api/v1/markets/?venue=$venue');
+    final data = Map<String, dynamic>.from(raw as Map);
+    _marketsCache[venue] = data;
+    return data;
+  }
+
   /// Shadow vs backtest replay over the same candles (422 when unavailable).
   Future<Map<String, dynamic>> drift(String botId, {int days = 30}) async {
     final raw = await api.get('/api/v1/bots/$botId/drift/?days=$days');

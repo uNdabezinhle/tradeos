@@ -51,24 +51,9 @@ class LunoAdapter(BrokerAdapter):
         return {"Authorization": f"Basic {token}", "User-Agent": "tradeos/0.2"}
 
     async def get_symbols(self) -> list[SymbolSpec]:
-        return [
-            SymbolSpec(
-                symbol="BTC/ZAR",
-                base="BTC",
-                quote="ZAR",
-                min_quantity=Decimal("0.0001"),
-                step_size=Decimal("0.0001"),
-                min_notional=Decimal("10"),
-            ),
-            SymbolSpec(
-                symbol="ETH/ZAR",
-                base="ETH",
-                quote="ZAR",
-                min_quantity=Decimal("0.001"),
-                step_size=Decimal("0.001"),
-                min_notional=Decimal("10"),
-            ),
-        ]
+        from brokers.markets import markets_for
+
+        return [m.spec() for m in markets_for("luno")]
 
     async def get_quote(self, symbol: str) -> Quote:
         pair = to_luno_pair(symbol)

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import '../widgets/market_picker.dart';
 import '../widgets/mode_badge.dart';
 import '../widgets/pnl_text.dart';
 
@@ -28,6 +29,9 @@ const _fallbackStrategies = <Map<String, dynamic>>[
 
 class _BacktestScreenState extends State<BacktestScreen> {
   String strategyKey = 'sma_crossover';
+  String venue = 'paper';
+  String symbol = 'BTC/USDT';
+  bool realHistory = false;
   bool busy = false;
   bool gridMode = false;
   bool walkMode = false;
@@ -63,6 +67,14 @@ class _BacktestScreenState extends State<BacktestScreen> {
     return {for (final e in schema.entries) e.key: (e.value as Map)['default']};
   }
 
+  /// Symbol/venue fields shared by the backtest payloads. Real history is
+  /// Binance candles (falls back to synthetic server-side if unreachable).
+  Map<String, dynamic> _market() => {
+        'symbol': symbol,
+        'venue': realHistory ? 'binance' : venue,
+        'use_synthetic': !realHistory,
+      };
+
   Future<void> _run() async {
     setState(() {
       busy = true;
@@ -82,7 +94,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
               'slow_period': [30, 50],
             },
           'allocation': '10000',
-          'use_synthetic': true,
+          ..._market(),
           'bars': 600,
           'folds': 4,
           'in_sample_pct': 70,
@@ -96,6 +108,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
             'slow_period': [20, 30],
           },
           'allocation': '10000',
+          'symbol': symbol,
           'bars': 200,
         });
         setState(() => gridResult = data);
@@ -103,9 +116,8 @@ class _BacktestScreenState extends State<BacktestScreen> {
         final data = await context.read<PortfolioState>().runBacktest({
           'strategy_key': strategyKey,
           'strategy_params': _paramsFor(strategyKey),
-          'symbol': 'BTC/USDT',
           'allocation': '10000',
-          'use_synthetic': true,
+          ..._market(),
           'bars': 300,
         });
         setState(() => result = data);
@@ -156,6 +168,51 @@ class _BacktestScreenState extends State<BacktestScreen> {
                       strategyKey = v ?? strategyKey;
                       if (strategyKey != 'sma_crossover') gridMode = false;
                     }),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: realHistory ? 'binance' : venue,
+            decoration: const InputDecoration(labelText: 'Market'),
+            items: const [
+              DropdownMenuItem(value: 'paper', child: Text('Crypto (USDT)')),
+              DropdownMenuItem(value: 'binance', child: Text('Crypto (USDT, Binance list)')),
+              DropdownMenuItem(value: 'luno', child: Text('Crypto (ZAR)')),
+              DropdownMenuItem(value: 'alpaca', child: Text('US stocks & ETFs')),
+              DropdownMenuItem(value: 'ibkr', child: Text('Stocks, ETFs & forex')),
+            ],
+            onChanged: busy
+                ? null
+                : (v) => setState(() {
+                      venue = v ?? 'paper';
+                      symbol = const {
+                            'luno': 'BTC/ZAR',
+                            'alpaca': 'SPY/USD',
+                            'ibkr': 'EUR/USD',
+                          }[venue] ??
+                          'BTC/USDT';
+                      if (!symbol.endsWith('/USDT')) realHistory = false;
+                    }),
+          ),
+          const SizedBox(height: 12),
+          MarketPickerField(
+            venue: realHistory ? 'binance' : venue,
+            symbol: symbol,
+            enabled: !busy,
+            onChanged: (v) => setState(() => symbol = v),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Real price history (Binance)', style: TextStyle(fontSize: 14)),
+            subtitle: Text(
+              symbol.endsWith('/USDT')
+                  ? 'Uses recent Binance candles instead of a synthetic series.'
+                  : 'Available for USDT pairs only — other markets use synthetic data.',
+              style: const TextStyle(fontSize: 11, color: TradeosColors.textMuted),
+            ),
+            value: realHistory,
+            onChanged: busy || !symbol.endsWith('/USDT')
+                ? null
+                : (v) => setState(() => realHistory = v),
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,

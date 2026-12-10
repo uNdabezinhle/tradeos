@@ -45,24 +45,9 @@ class PaperBroker(BrokerAdapter):
         self._impact = impact_coefficient
         self._orders: dict[str, OrderResult] = {}
         self._balances: dict[str, Decimal] = {"USDT": Decimal("100000")}
-        self._specs = {
-            "BTC/USDT": SymbolSpec(
-                symbol="BTC/USDT",
-                base="BTC",
-                quote="USDT",
-                min_quantity=Decimal("0.0001"),
-                step_size=Decimal("0.0001"),
-                min_notional=Decimal("10"),
-            ),
-            "ETH/USDT": SymbolSpec(
-                symbol="ETH/USDT",
-                base="ETH",
-                quote="USDT",
-                min_quantity=Decimal("0.001"),
-                step_size=Decimal("0.001"),
-                min_notional=Decimal("10"),
-            ),
-        }
+        from brokers.markets import markets_for
+
+        self._specs = {m.symbol: m.spec() for m in markets_for("paper")}
 
     def set_quote(self, quote: Quote) -> None:
         self._quotes[quote.symbol] = quote
@@ -76,7 +61,11 @@ class PaperBroker(BrokerAdapter):
     async def get_quote(self, symbol: str) -> Quote:
         if symbol not in self._quotes:
             # Synthetic default for local/dev
-            mid = Decimal("50000") if symbol.startswith("BTC") else Decimal("3000")
+            from brokers.markets import reference_price
+
+            mid = reference_price(symbol) or (
+                Decimal("50000") if symbol.startswith("BTC") else Decimal("3000")
+            )
             spread = mid * Decimal("0.0002")
             q = Quote(
                 symbol=symbol,

@@ -252,6 +252,98 @@ def strategies_list(request):
     return Response(list_strategies())
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def markets_list(request):
+    """Curated trading pairs for a venue, with live availability where checkable.
+
+    ``GET /api/v1/markets/?venue=binance`` →
+    ``{"venue", "label", "checked", "markets": [{symbol, base, quote, name,
+    category, available}], "venues": [...]}``
+
+    ``available`` is True/False when the venue's public market list could be
+    read (cached for an hour), or None when it can't be checked (no public
+    listing, or the venue is unreachable).
+    """
+    from brokers.markets import CATALOGUE, VENUE_LABELS, markets_for
+
+    venue = request.query_params.get("venue", "paper")
+    if venue not in CATALOGUE:
+        return Response(
+            {"detail": f"Unknown venue '{venue}'.", "venues": sorted(CATALOGUE)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    listed = _venue_listed_symbols(venue)
+    markets = []
+    for m in markets_for(venue):
+        row = m.as_dict()
+        row["available"] = None if listed is None else m.symbol in listed
+        markets.append(row)
+    return Response(
+        {
+            "venue": venue,
+            "label": VENUE_LABELS.get(venue, venue),
+            "checked": listed is not None,
+            "markets": markets,
+            "venues": [{"key": k, "label": VENUE_LABELS.get(k, k)} for k in CATALOGUE],
+        }
+    )
+
+
+def _venue_listed_symbols(venue: str) -> set[str] | None:
+    """Symbols the venue currently lists, or None if unknown. Cached 1h."""
+    from django.core.cache import cache
+
+    from brokers.markets import markets_for
+
+    if venue == "paper":
+        return {m.symbol for m in markets_for("paper")}
+    if venue not in ("binance", "luno"):
+        return None
+    key = f"venue-listed:{venue}:{getattr(settings, 'BINANCE_TESTNET', True)}"
+    cached = cache.get(key)
+    if cached is not None:
+        return set(cached)
+    try:
+        listed = _fetch_listed(venue)
+    except Exception:  # venue down or blocked: don't fail the picker
+        return None
+    cache.set(key, sorted(listed), 3600)
+    return listed
+
+
+def _fetch_listed(venue: str) -> set[str]:
+    import asyncio
+
+    import httpx
+
+    if venue == "binance":
+        from brokers.binance import ShadowBinanceAdapter
+
+        adapter = ShadowBinanceAdapter()
+
+        async def run():
+            try:
+                return {s.symbol for s in await adapter.get_symbols()}
+            finally:
+                aclose = getattr(adapter, "aclose", None)
+                if callable(aclose):
+                    await aclose()
+
+        return asyncio.run(run())
+
+    # Luno: public tickers list every pair, e.g. {"pair": "XBTZAR"}
+    resp = httpx.get("https://api.luno.com/api/1/tickers", timeout=10)
+    resp.raise_for_status()
+    out = set()
+    for t in resp.json().get("tickers", []):
+        pair = t.get("pair", "")
+        if pair.endswith("ZAR"):
+            base = pair[:-3]
+            out.add(f"{'BTC' if base == 'XBT' else base}/ZAR")
+    return out
+
+
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def backtest_start(request):
@@ -288,6 +380,7 @@ def backtest_start(request):
         "strategy_params": data.get("strategy_params") or {},
         "symbol": data.get("symbol", "BTC/USDT"),
         "interval": data.get("interval", "1h"),
+        "venue": data.get("venue", "binance"),
         "allocation": str(allocation),
         "max_position_pct": str(max_position_pct),
         "stop_loss_pct": str(stop_loss_pct) if stop_loss_pct is not None else None,
@@ -353,7 +446,14 @@ def backtest_grid(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    candles = generate_synthetic_candles(n=int(data.get("bars", 200)))
+    from brokers.markets import synthetic_seed, synthetic_start_price
+
+    grid_symbol = data.get("symbol", "BTC/USDT")
+    candles = generate_synthetic_candles(
+        n=int(data.get("bars", 200)),
+        start_price=synthetic_start_price(grid_symbol),
+        seed=synthetic_seed(grid_symbol),
+    )
     try:
         result = run_param_grid(
             strategy_key=strategy_key,
