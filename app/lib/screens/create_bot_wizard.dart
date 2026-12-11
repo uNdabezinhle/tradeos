@@ -39,7 +39,11 @@ const _leverageVenues = {'binance_futures', 'metatrader'};
 
 /// Four steps: strategy → market → risk → mode (mode last by design).
 class CreateBotWizard extends StatefulWidget {
-  const CreateBotWizard({super.key, this.customStrategy});
+  const CreateBotWizard({super.key, this.customStrategy, this.initialSetup});
+
+  /// Preset-shaped setup to start from (e.g. the optimizer's best result):
+  /// {name, strategy_key, strategy_params, interval, risk: {...}, allow_short}.
+  final Map<String, dynamic>? initialSetup;
 
   /// A saved no-code strategy ({id, name, rules}) to start the bot from.
   final Map<String, dynamic>? customStrategy;
@@ -81,6 +85,11 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
       allowShort = (custom['rules'] as Map?)?.containsKey('short_entry') == true;
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      final setup = widget.initialSetup;
+      if (setup != null) {
+        _applyPreset(setup);
+        setState(() => presetKey = null);
+      }
       final p = context.read<PortfolioState>();
       if (p.strategies.isEmpty) p.refresh();
       p.loadPresets().catchError((_) => <Map<String, dynamic>>[]);

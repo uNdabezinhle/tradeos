@@ -277,3 +277,35 @@ def check_ledger_balance():
             detail={"references": bad[:20]},
         )
     return {"imbalanced": bad}
+
+
+@shared_task
+def run_optimize_task(payload: dict) -> dict:
+    """Parameter search + overfitting checks; SIMULATED mode + disclaimer."""
+    from decimal import Decimal
+
+    from bots.optimizer import optimize
+
+    stop = payload.get("stop_loss_pct")
+    take = payload.get("take_profit_pct")
+    dd = payload.get("max_drawdown_pct")
+    kw = _two_way_kwargs(payload)
+    result = optimize(
+        strategy_key=payload["strategy_key"],
+        base_params=payload.get("strategy_params") or {},
+        candles=_load_candles(payload),
+        symbol=payload.get("symbol", "BTC/USDT"),
+        allocation=Decimal(str(payload.get("allocation", "10000"))),
+        search=payload.get("search") or None,
+        include_risk=bool(payload.get("include_risk", False)),
+        objective=payload.get("objective", "total_return"),
+        trials=int(payload.get("trials", 60)),
+        min_trades=int(payload.get("min_trades", 10)),
+        max_drawdown_pct=Decimal(str(dd)) if dd not in (None, "") else None,
+        max_position_pct=Decimal(str(payload.get("max_position_pct", "25"))),
+        stop_loss_pct=Decimal(str(stop)) if stop is not None else Decimal("5"),
+        take_profit_pct=Decimal(str(take)) if take is not None else None,
+        folds=int(payload.get("folds", 4)),
+        extra=kw,
+    )
+    return {"status": "complete", **result}

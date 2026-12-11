@@ -5,6 +5,7 @@ from bots.views import (
     BotViewSet,
     CustomStrategyViewSet,
     backtest_grid,
+    backtest_optimize,
     backtest_start,
     backtest_status,
     backtest_walk_forward,
@@ -31,6 +32,7 @@ urlpatterns = [
     path("risk-guard/release/", risk_guard_release, name="risk-guard-release"),
     path("backtest/", backtest_start, name="backtest-start"),
     path("backtest/grid/", backtest_grid, name="backtest-grid"),
+    path("backtest/optimize/", backtest_optimize, name="backtest-optimize"),
     # Must precede the <task_id> route, which would otherwise swallow it
     path("backtest/walk-forward/", backtest_walk_forward, name="backtest-walk-forward"),
     path("backtest/<str:task_id>/", backtest_status, name="backtest-status"),

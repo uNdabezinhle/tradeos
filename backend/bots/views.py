@@ -934,3 +934,72 @@ class CustomStrategyViewSet(viewsets.ModelViewSet):
 
             raise ValidationError({"detail": "You can save up to 50 strategies."})
         serializer.save(owner=self.request.user)
+
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def backtest_optimize(request):
+    """Search parameters and test the winner for overfitting (bots/optimizer.py)."""
+    from decimal import Decimal, InvalidOperation
+
+    from bots.optimizer import MAX_TRIALS, OBJECTIVES
+    from bots.strategies import get_strategy
+    from bots.tasks import run_optimize_task
+
+    data = request.data
+    try:
+        strategy_key = str(data.get("strategy_key") or "")
+        get_strategy(strategy_key)
+        bars = int(data.get("bars", 1000))
+        trials = int(data.get("trials", 60))
+        if not 200 <= bars <= 3000:
+            raise ValueError("bars must be between 200 and 3000")
+        if not 5 <= trials <= MAX_TRIALS:
+            raise ValueError(f"trials must be between 5 and {MAX_TRIALS}")
+        objective = data.get("objective", "total_return")
+        if objective not in OBJECTIVES:
+            raise ValueError(f"objective must be one of {', '.join(OBJECTIVES)}")
+        search = data.get("search") or None
+        if search is not None and not isinstance(search, dict):
+            raise ValueError("search must map parameter names to ranges")
+        for f in ("allocation", "max_drawdown_pct", "stop_loss_pct", "take_profit_pct"):
+            if data.get(f) not in (None, ""):
+                Decimal(str(data[f]))
+    except (ValueError, TypeError, InvalidOperation) as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    payload = {
+        "strategy_key": strategy_key,
+        "strategy_params": data.get("strategy_params") or {},
+        "search": search,
+        "include_risk": bool(data.get("include_risk", False)),
+        "objective": objective,
+        "trials": trials,
+        "min_trades": int(data.get("min_trades", 10) or 0),
+        "max_drawdown_pct": data.get("max_drawdown_pct"),
+        "symbol": data.get("symbol", "BTC/USDT"),
+        "interval": data.get("interval", "1h"),
+        "venue": data.get("venue", "binance"),
+        "allow_short": bool(data.get("allow_short", False)),
+        "max_hold_minutes": data.get("max_hold_minutes"),
+        "leverage": str(data.get("leverage", "1")),
+        "owner_id": str(request.user.id),
+        "use_synthetic": bool(data.get("use_synthetic", True)),
+        "bars": bars,
+        "allocation": str(data.get("allocation", "10000")),
+        "max_position_pct": str(data.get("max_position_pct", "25")),
+        "stop_loss_pct": data.get("stop_loss_pct", "5"),
+        "take_profit_pct": data.get("take_profit_pct"),
+        "folds": int(data.get("folds", 4)),
+    }
+    from bots.optimizer import OptimizeError
+
+    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False) or settings.DEBUG:
+        try:
+            return Response(run_optimize_task(payload))
+        except OptimizeError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    async_result = run_optimize_task.delay(payload)
+    return Response({"task_id": async_result.id, "status": "pending"},
+                    status=status.HTTP_202_ACCEPTED)

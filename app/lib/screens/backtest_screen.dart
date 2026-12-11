@@ -8,6 +8,7 @@ import '../widgets/market_picker.dart';
 import '../widgets/preset_picker.dart';
 import '../widgets/mode_badge.dart';
 import '../widgets/pnl_text.dart';
+import 'optimizer_screen.dart';
 import 'strategy_builder_screen.dart';
 
 class BacktestScreen extends StatefulWidget {
@@ -178,6 +179,13 @@ class _BacktestScreenState extends State<BacktestScreen> {
       appBar: AppBar(
         title: const Text('Backtest'),
         actions: [
+          IconButton(
+            tooltip: 'Optimizer',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const OptimizerScreen()),
+            ),
+            icon: const Icon(Icons.tune),
+          ),
           TextButton.icon(
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const StrategyLibraryScreen()),

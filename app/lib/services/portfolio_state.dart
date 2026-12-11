@@ -392,6 +392,11 @@ class PortfolioState extends ChangeNotifier {
     return _awaitBacktest(data);
   }
 
+  Future<Map<String, dynamic>> runOptimizer(Map<String, dynamic> body) async {
+    final data = await api.post('/api/v1/backtest/optimize/', body: body);
+    return _awaitBacktest(data);
+  }
+
   Future<Map<String, dynamic>> runWalkForward(Map<String, dynamic> body) async {
     final data = await api.post('/api/v1/backtest/walk-forward/', body: body);
     return _awaitBacktest(data);
