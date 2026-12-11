@@ -309,3 +309,27 @@ def run_optimize_task(payload: dict) -> dict:
         extra=kw,
     )
     return {"status": "complete", **result}
+
+
+@shared_task(bind=True)
+def execute_webhook_signal(self, signal_id: str) -> dict:
+    """Run one TradingView alert, serialised with the bot's ticks."""
+    import time
+
+    from bots.engine import run_signal_sync
+    from bots.models import WebhookSignal
+
+    sig = WebhookSignal.objects.filter(pk=signal_id).only("bot_id").first()
+    if sig is None:
+        return {"ok": False, "error": "signal_not_found"}
+    lock_key = f"tick-lock:{sig.bot_id}"
+    for _ in range(20):  # wait up to ~10 s for a running tick to finish
+        if cache.add(lock_key, self.request.id or "1", timeout=LOCK_TTL):
+            break
+        time.sleep(0.5)
+    else:
+        return {"ok": False, "error": "lock_not_acquired"}
+    try:
+        return run_signal_sync(signal_id)
+    finally:
+        cache.delete(lock_key)

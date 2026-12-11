@@ -4,8 +4,14 @@ from __future__ import annotations
 
 from django.conf import settings
 from rest_framework import status, viewsets
-from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.decorators import (
+    action,
+    api_view,
+    authentication_classes,
+    permission_classes,
+    throttle_classes,
+)
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.models import ControlAuditLog
@@ -81,6 +87,43 @@ class BotViewSet(viewsets.ModelViewSet):
             tick_bot.delay(str(bot.id))
         bot.refresh_from_db()
         return Response(BotSerializer(bot, context={"request": request}).data)
+
+    @action(detail=True, methods=["get", "post", "delete"])
+    def webhook(self, request, pk=None):
+        """TradingView alert URL: GET status, POST (re)issue, DELETE disable."""
+        from bots.models import WebhookEndpoint, WebhookSignal
+        from bots.webhooks import WebhookError, issue, message_template, url_for
+
+        bot = self.get_object()
+        ep = WebhookEndpoint.objects.filter(bot=bot).first()
+        if request.method == "POST":
+            try:
+                ep, token = issue(bot)
+            except WebhookError as exc:
+                return Response({"detail": str(exc), "code": exc.code},
+                                status=status.HTTP_400_BAD_REQUEST)
+            self._audit(bot, "webhook.issue", {"hint": ep.token_hint})
+            return Response({
+                "enabled": True, "url": url_for(token), "token_hint": ep.token_hint,
+                "message": message_template(bot.allow_short),
+                "note": "Copy the URL now: it won't be shown again. Paste it into the "
+                        "TradingView alert's Webhook URL and the message into Message.",
+            }, status=status.HTTP_201_CREATED)
+        if request.method == "DELETE":
+            if ep:
+                ep.enabled = False
+                ep.save(update_fields=["enabled"])
+                self._audit(bot, "webhook.disable", {})
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        signals = WebhookSignal.objects.filter(bot=bot)[:20]
+        return Response({
+            "enabled": bool(ep and ep.enabled),
+            "token_hint": ep.token_hint if ep else None,
+            "last_used_at": ep.last_used_at if ep else None,
+            "message": message_template(bot.allow_short),
+            "signals": [{"id": str(x.id), "action": x.action, "status": x.status,
+                         "detail": x.detail, "created_at": x.created_at} for x in signals],
+        })
 
     @action(detail=True, methods=["get"])
     def graduation(self, request, pk=None):
@@ -1002,4 +1045,30 @@ def backtest_optimize(request):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
     async_result = run_optimize_task.delay(payload)
     return Response({"task_id": async_result.id, "status": "pending"},
+                    status=status.HTTP_202_ACCEPTED)
+
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([])
+def tradingview_hook(request, token):
+    """Public TradingView webhook. Answers fast; the order runs right after."""
+    from bots.tasks import execute_webhook_signal
+    from bots.webhooks import WebhookError, receive
+
+    ip = request.META.get("REMOTE_ADDR", "")
+    try:
+        sig = receive(token, request.body, request.content_type or "", ip)
+    except WebhookError as exc:
+        return Response({"ok": False, "detail": str(exc), "code": exc.code}, status=exc.status)
+    if getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False) or settings.DEBUG:
+        from bots.engine import run_signal_sync
+
+        out = run_signal_sync(sig.id)
+        return Response({"ok": True, "signal_id": str(sig.id), "status": out.get("status"),
+                         "detail": out.get("detail")})
+    execute_webhook_signal.delay(str(sig.id))
+    return Response({"ok": True, "signal_id": str(sig.id), "status": "queued"},
                     status=status.HTTP_202_ACCEPTED)

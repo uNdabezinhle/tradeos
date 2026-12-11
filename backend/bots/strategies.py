@@ -471,6 +471,22 @@ class GridStrategy(Strategy):
         return Signal(Intent.HOLD, reason="Grid runs on its own engine path")
 
 
+class TradingViewStrategy(Strategy):
+    """Trades only on TradingView alerts sent to the bot's webhook
+    (bots/webhooks.py). Ticks still run stop-loss / take-profit / max hold."""
+
+    key = "tradingview"
+    display_name = "TradingView alerts"
+    param_schema: dict[str, Any] = {}
+    supports_short = True
+
+    def evaluate(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        return Signal(Intent.HOLD, reason="Waiting for TradingView alerts")
+
+    def evaluate_short(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        return Signal(Intent.HOLD, reason="Waiting for TradingView alerts")
+
+
 class CustomRulesStrategy(Strategy):
     """User-built strategy: indicator conditions combined with AND/OR (bots/rules.py)."""
 
@@ -505,6 +521,7 @@ STRATEGY_REGISTRY: dict[str, Strategy] = {
     EmaScalpStrategy.key: EmaScalpStrategy(),
     CustomRulesStrategy.key: CustomRulesStrategy(),
     GridStrategy.key: GridStrategy(),
+    TradingViewStrategy.key: TradingViewStrategy(),
 }
 
 

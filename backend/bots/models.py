@@ -238,3 +238,40 @@ class CustomStrategy(models.Model):
     class Meta:
         db_table = "bots_customstrategy"
         ordering = ["-updated_at"]
+
+
+class WebhookEndpoint(models.Model):
+    """A bot's TradingView alert URL. Only a hash of the secret token is kept."""
+
+    bot = models.OneToOneField(Bot, on_delete=models.CASCADE, related_name="webhook")
+    token_hash = models.CharField(max_length=64, unique=True)
+    token_hint = models.CharField(max_length=8)  # last characters, to recognise it
+    enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "bots_webhookendpoint"
+
+
+class WebhookSignal(models.Model):
+    class Status(models.TextChoices):
+        RECEIVED = "received", "Received"
+        EXECUTED = "executed", "Executed"
+        IGNORED = "ignored", "Ignored"
+        REJECTED = "rejected", "Rejected"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    bot = models.ForeignKey(Bot, on_delete=models.CASCADE, related_name="webhook_signals")
+    action = models.CharField(max_length=16)
+    external_id = models.CharField(max_length=64, blank=True, default="")
+    payload = models.JSONField(default=dict, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.RECEIVED)
+    detail = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "bots_webhooksignal"
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["bot", "-created_at"])]

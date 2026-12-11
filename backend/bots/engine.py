@@ -394,6 +394,141 @@ def _run_grid_tick(bot: Bot, adapter, pos: Position, ctx: RiskContext, mark: Dec
     return result
 
 
+# Webhook actions → the intents they ask for, given the current position.
+def _webhook_intents(action: str, qty: Decimal, allow_short: bool) -> list[Intent] | str:
+    if action in ("buy", "long"):
+        if qty < 0:
+            return [Intent.EXIT_SHORT, Intent.ENTER_LONG]
+        return [Intent.ENTER_LONG]
+    if action in ("short",):
+        if not allow_short:
+            return "Short alerts need a bot with shorts enabled on a futures venue."
+        if qty > 0:
+            return [Intent.EXIT_LONG, Intent.ENTER_SHORT]
+        return [Intent.ENTER_SHORT]
+    if action == "sell":
+        if qty > 0:
+            return [Intent.EXIT_LONG]
+        if qty == 0 and allow_short:
+            return [Intent.ENTER_SHORT]
+        return "Nothing to sell."
+    if action == "cover":
+        return [Intent.EXIT_SHORT] if qty < 0 else "No short position to cover."
+    if action in ("exit", "close", "flat"):
+        if qty > 0:
+            return [Intent.EXIT_LONG]
+        if qty < 0:
+            return [Intent.EXIT_SHORT]
+        return "Already flat."
+    return f"Unknown action {action!r}."
+
+
+def run_signal_sync(signal_id) -> dict[str, Any]:
+    """Execute one TradingView alert for its bot: same risk checks, guard and
+    order path as a tick, with an order id unique to the alert."""
+    from bots.guard import entry_block_reason
+    from bots.models import WebhookSignal
+
+    sig = WebhookSignal.objects.select_related("bot").filter(pk=signal_id).first()
+    if sig is None:
+        return {"ok": False, "error": "signal_not_found"}
+    if sig.status != WebhookSignal.Status.RECEIVED:
+        return {"ok": True, "status": sig.status}
+    bot = sig.bot
+
+    def finish(status: str, detail: str, **extra) -> dict[str, Any]:
+        sig.status = status
+        sig.detail = detail[:255]
+        sig.save(update_fields=["status", "detail"])
+        return {"ok": status == WebhookSignal.Status.EXECUTED, "status": status,
+                "detail": detail, **extra}
+
+    if bot.status != Bot.Status.RUNNING:
+        return finish(WebhookSignal.Status.IGNORED, f"Bot is {bot.status}; start it to trade alerts.")
+    try:
+        adapter = _build_adapter_for_bot(bot)
+        quote = _await(adapter, adapter.get_quote(bot.symbol))
+    except Exception as exc:
+        return finish(WebhookSignal.Status.FAILED, f"Venue error: {exc}")
+    mark = quote.mid
+    pos = _position_for(bot)
+    allow_short = bool(bot.allow_short)
+    plan = _webhook_intents(sig.action, pos.quantity, allow_short)
+    if isinstance(plan, str):
+        return finish(WebhookSignal.Status.IGNORED, plan)
+
+    size = sig.payload.get("size_pct") if isinstance(sig.payload, dict) else None
+    confidence = Decimal("1")
+    if size not in (None, ""):
+        try:
+            confidence = max(Decimal("0.01"), min(Decimal("1"), Decimal(str(size)) / 100))
+        except Exception:
+            pass
+    reason = f"TradingView alert: {sig.action}"
+    note = str((sig.payload or {}).get("comment") or "")[:80] if isinstance(sig.payload, dict) else ""
+    if note:
+        reason += f" ({note})"
+
+    fills = []
+    for intent in plan:
+        equity = _equity(bot, pos, mark)
+        peak = max(bot.peak_equity or Decimal("0"), equity)
+        ctx = RiskContext(
+            allocation=bot.allocation, cash=bot.allocation, position_quantity=pos.quantity,
+            average_entry=pos.average_entry, mark_price=mark,
+            peak_equity=peak if peak > 0 else equity, equity=equity,
+            max_position_pct=bot.max_position_pct, stop_loss_pct=bot.stop_loss_pct,
+            take_profit_pct=bot.take_profit_pct, max_drawdown_pct=bot.max_drawdown_pct,
+            leverage=bot.leverage or Decimal("1"), **_hold_fields(bot, pos),
+        )
+        decision = risk_manager.check_entry(ctx, Signal(intent, confidence, reason))
+        if not decision.allowed:
+            RiskRejection.objects.create(bot=bot, reason=decision.reason[:255],
+                                         detail={"webhook_signal": str(sig.id)})
+            if fills:
+                break
+            return finish(WebhookSignal.Status.REJECTED, decision.reason)
+        if intent in ENTRY_INTENTS:
+            notional = bot.allocation * decision.size_pct
+            blocked = entry_block_reason(bot, notional)
+            if blocked:
+                RiskRejection.objects.create(bot=bot, reason=blocked[:255],
+                                             detail={"webhook_signal": str(sig.id)})
+                if fills:
+                    break
+                return finish(WebhookSignal.Status.REJECTED, blocked)
+            quantity = notional / mark if mark > 0 else Decimal("0")
+        else:
+            quantity = abs(pos.quantity)
+        if quantity <= 0:
+            break
+        coid = client_order_id(bot.id, f"wh-{intent.value}", int(sig.created_at.timestamp() * 1000))
+        try:
+            extra = {}
+            if getattr(adapter, "supports_reduce_only", False):
+                extra["reduce_only"] = intent not in ENTRY_INTENTS
+            order = _await(adapter, adapter.place_order(
+                symbol=bot.symbol, side=ORDER_SIDE[intent], quantity=quantity,
+                client_order_id=coid, **extra))
+        except BrokerError as exc:
+            return finish(WebhookSignal.Status.FAILED, f"Order failed: {exc}")
+        _apply_fill(bot, pos, order, reason)
+        pos = _position_for(bot)
+        fills.append({"side": order.side.value, "quantity": str(order.quantity),
+                      "price": str(order.price)})
+    equity = _equity(bot, pos, mark)
+    _snapshot(bot, equity, mark)
+    _touch_bot(bot, max(bot.peak_equity or Decimal("0"), equity))
+    _publish_tick(bot, {"intent": plan[-1].value, "allowed": True, "reason": reason,
+                        "equity": str(equity), "mark": str(mark), "fills": fills,
+                        "position": str(pos.quantity)})
+    if not fills:
+        return finish(WebhookSignal.Status.IGNORED, "Nothing to do at this size.")
+    return finish(WebhookSignal.Status.EXECUTED,
+                  ", ".join(f"{f['side']} {f['quantity']} @ {f['price']}" for f in fills),
+                  fills=fills)
+
+
 def _snapshot(bot: Bot, equity: Decimal, mark: Decimal) -> None:
     EquitySnapshot.objects.create(
         bot=bot,

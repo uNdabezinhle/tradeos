@@ -16,6 +16,7 @@ from bots.views import (
     rules_catalogue,
     rules_validate,
     strategies_list,
+    tradingview_hook,
 )
 
 router = DefaultRouter()
@@ -27,6 +28,7 @@ urlpatterns = [
     path("markets/", markets_list, name="markets-list"),
     path("presets/", presets_list, name="presets-list"),
     path("risk-guard/", risk_guard, name="risk-guard"),
+    path("hooks/tradingview/<str:token>/", tradingview_hook, name="tradingview-hook"),
     path("rules/", rules_catalogue, name="rules-catalogue"),
     path("rules/validate/", rules_validate, name="rules-validate"),
     path("risk-guard/release/", risk_guard_release, name="risk-guard-release"),

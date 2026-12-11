@@ -383,3 +383,11 @@ DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "TRADΞOS <alerts@trad
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "")
 TELEGRAM_WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
+
+# Public URL of the API, used to build webhook URLs (e.g. https://tradeos.ndb.de5.net).
+PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
+# Only accept TradingView webhooks from TradingView's published IPs (needs the
+# real client IP; see bots/webhooks.py).
+TRADINGVIEW_ENFORCE_IPS = os.environ.get("TRADINGVIEW_ENFORCE_IPS", "False").lower() in (
+    "1", "true",
+)

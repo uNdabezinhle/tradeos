@@ -8,6 +8,7 @@ import '../theme/tokens.dart';
 import '../widgets/graduation_card.dart';
 import '../widgets/grid_card.dart';
 import '../widgets/publish_listing_sheet.dart';
+import '../widgets/webhook_card.dart';
 import '../widgets/mode_badge.dart';
 import 'bot_analytics_screen.dart';
 import 'bot_live_screen.dart';
@@ -508,6 +509,10 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                             ),
                           ),
                         ),
+                  ],
+                  if (b['strategy_key'] == 'tradingview') ...[
+                    const SizedBox(height: 16),
+                    WebhookCard(botId: widget.botId),
                   ],
                   if (b['grid'] is Map) ...[
                     const SizedBox(height: 16),
