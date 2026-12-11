@@ -442,6 +442,35 @@ class EmaScalpStrategy(Strategy):
         return Signal(Intent.HOLD, reason="No EMA cross")
 
 
+class GridStrategy(Strategy):
+    """Grid trading for ranging markets. Runs on its own engine path
+    (bots/grid.py) because it holds one lot per grid line."""
+
+    key = "grid"
+    display_name = "Grid (range trading)"
+    param_schema = {
+        "levels": {"type": "int", "default": 10, "min": 3, "max": 100},
+        "range_pct": {"type": "float", "default": 8.0, "min": 1.0, "max": 50.0},
+        "lower_price": {"type": "float", "default": 0.0, "min": 0.0},
+        "upper_price": {"type": "float", "default": 0.0, "min": 0.0},
+        "geometric": {"type": "int", "default": 0, "min": 0, "max": 1},
+    }
+    supports_short = False
+    uses_own_engine = True
+
+    def validate_params(self, params: dict[str, Any]) -> dict[str, Any]:
+        cleaned = super().validate_params(params)
+        lo, hi = cleaned["lower_price"], cleaned["upper_price"]
+        if (lo > 0) != (hi > 0):
+            raise ValueError("Set both lower_price and upper_price, or neither (use range_pct).")
+        if lo > 0 and hi <= lo:
+            raise ValueError("upper_price must be above lower_price")
+        return cleaned
+
+    def evaluate(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        return Signal(Intent.HOLD, reason="Grid runs on its own engine path")
+
+
 class CustomRulesStrategy(Strategy):
     """User-built strategy: indicator conditions combined with AND/OR (bots/rules.py)."""
 
@@ -475,6 +504,7 @@ STRATEGY_REGISTRY: dict[str, Strategy] = {
     DcaAccumulateStrategy.key: DcaAccumulateStrategy(),
     EmaScalpStrategy.key: EmaScalpStrategy(),
     CustomRulesStrategy.key: CustomRulesStrategy(),
+    GridStrategy.key: GridStrategy(),
 }
 
 

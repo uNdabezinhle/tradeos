@@ -1,4 +1,4 @@
-"""The five default indicator configurations."""
+"""The default indicator configurations."""
 
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ from bots.tasks import INTERVAL_SECONDS
 User = get_user_model()
 
 
-def test_five_unique_presets_with_valid_params():
-    assert len(PRESETS) == 5
-    assert len({p["key"] for p in PRESETS}) == 5
+def test_unique_presets_with_valid_params():
+    assert len(PRESETS) == 6
+    assert len({p["key"] for p in PRESETS}) == 6
     for p in PRESETS:
         s = get_strategy(p["strategy_key"])
         assert s.validate_params(p["strategy_params"])  # raises if invalid
@@ -61,8 +61,8 @@ def client(db):
 
 def test_presets_endpoint(client):
     r = client.get("/api/v1/presets/")
-    assert r.status_code == 200 and len(r.data) == 5
-    assert r.data[-1]["strategy_name"] == "EMA Scalper"
+    assert r.status_code == 200 and len(r.data) == 6
+    assert r.data[-1]["strategy_name"] == "Grid (range trading)"
 
 
 @pytest.mark.parametrize("preset", PRESETS, ids=lambda p: p["key"])

@@ -82,6 +82,7 @@ class BotSerializer(serializers.ModelSerializer):
                     "strategy_key": "custom_rules", "strategy_params": {"rules": saved.rules}}
         return super().to_internal_value(data)
     equity = serializers.SerializerMethodField()
+    grid = serializers.SerializerMethodField()
     position_quantity = serializers.SerializerMethodField()
     unrealised_pnl = serializers.SerializerMethodField()
     realised_pnl = serializers.SerializerMethodField()
@@ -119,6 +120,7 @@ class BotSerializer(serializers.ModelSerializer):
             "demoted_at",
             "demotion_reason",
             "equity",
+            "grid",
             "position_quantity",
             "unrealised_pnl",
             "realised_pnl",
@@ -169,6 +171,16 @@ class BotSerializer(serializers.ModelSerializer):
         if mark is None:
             return "0"
         return str((mark - pos.average_entry) * pos.quantity)
+
+    def get_grid(self, obj):
+        if obj.strategy_key != "grid":
+            return None
+        from bots.grid import describe
+
+        try:
+            return describe(obj.strategy_state or {}, obj.strategy_params or {})
+        except Exception:
+            return {"active": False}
 
     def get_equity(self, obj):
         """Latest snapshot equity, else allocation + unrealised + realised."""
@@ -231,6 +243,7 @@ class BotSerializer(serializers.ModelSerializer):
 
         self._validate_two_way(attrs, strategy_key)
         self._validate_scalping(attrs)
+        self._validate_grid(attrs, strategy_key)
 
         # Tier limits
         user = self.context["request"].user
@@ -243,6 +256,29 @@ class BotSerializer(serializers.ModelSerializer):
             except TierLimitError as exc:
                 raise serializers.ValidationError({"detail": [str(exc)]}) from exc
         return attrs
+
+    def _validate_grid(self, attrs, strategy_key):
+        """Grid lines must be further apart than a round trip costs."""
+        if strategy_key != "grid":
+            return
+        from bots.grid import spacing_pct
+        from brokers.markets import ROUND_TRIP_COST_PCT
+
+        inst = self.instance
+
+        def cur(name, default=None):
+            return attrs.get(name, getattr(inst, name, default) if inst else default)
+
+        if cur("allow_short", False):
+            raise serializers.ValidationError({"allow_short": ["Grid bots are long-only."]})
+        venue = cur("venue", "paper")
+        cost = ROUND_TRIP_COST_PCT.get(venue, Decimal("0.2"))
+        gap = spacing_pct(attrs.get("strategy_params") or {})
+        if gap < cost * 2:
+            raise serializers.ValidationError({"strategy_params": [
+                f"Grid lines are only {gap:.2f}% apart; on {venue} a round trip costs about "
+                f"{cost}%, so use fewer levels or a wider range (at least {cost * 2}% apart)."
+            ]})
 
     def _validate_scalping(self, attrs):
         """1m/5m bots need tight exits, and a take-profit that clears trading

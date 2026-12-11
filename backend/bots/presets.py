@@ -1,4 +1,4 @@
-"""Five default indicator configurations ("presets") for new bots and backtests.
+"""Default indicator configurations ("presets") for new bots and backtests.
 
 Each preset bundles a strategy's indicator settings with the candle interval
 and risk limits that suit it, so a user can start from a sensible, tested
@@ -92,6 +92,24 @@ PRESETS: list[dict[str, Any]] = [
         "risk": {"max_position_pct": "20", "stop_loss_pct": "0.4", "take_profit_pct": "0.6",
                  "max_drawdown_pct": "10", "max_hold_minutes": 15},
         "allow_short": True,
+    },
+    {
+        "key": "range_grid",
+        "name": "Range Grid",
+        "style": "Grid · sideways",
+        "risk_level": "medium",
+        "summary": "Ten grid lines across ±8% of the starting price: buys each time the "
+                   "price falls through a line and sells that lot one line higher.",
+        "best_for": "Choppy, sideways markets that keep bouncing inside a range.",
+        "watch_out": "A strong trend down leaves it holding every lot; the 12% stop-loss "
+                     "closes it out. A trend up sells everything early.",
+        "strategy_key": "grid",
+        "strategy_params": {"levels": 10, "range_pct": 8.0, "lower_price": 0.0,
+                            "upper_price": 0.0, "geometric": 0},
+        "interval": "1h",
+        "risk": {"max_position_pct": "100", "stop_loss_pct": "12", "take_profit_pct": None,
+                 "max_drawdown_pct": "20", "max_hold_minutes": None},
+        "allow_short": False,
     },
 ]
 

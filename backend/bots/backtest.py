@@ -109,6 +109,13 @@ def run_backtest(
 
     strategy = get_strategy(strategy_key)
     params = strategy.validate_params(strategy_params or {})
+    if getattr(strategy, "uses_own_engine", False):
+        from bots.grid import simulate
+
+        return simulate(params=params, candles=candles, allocation=allocation,
+                        max_position_pct=max_position_pct, stop_loss_pct=stop_loss_pct,
+                        take_profit_pct=take_profit_pct, max_drawdown_pct=max_drawdown_pct,
+                        fee_rate=fee_rate, trade_start=trade_start)
     risk = RiskManager()
 
     allow_short = bool(allow_short and strategy.supports_short)

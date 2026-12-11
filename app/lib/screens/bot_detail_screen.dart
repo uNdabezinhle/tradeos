@@ -6,6 +6,7 @@ import '../services/api_client.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/graduation_card.dart';
+import '../widgets/grid_card.dart';
 import '../widgets/publish_listing_sheet.dart';
 import '../widgets/mode_badge.dart';
 import 'bot_analytics_screen.dart';
@@ -507,6 +508,10 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                             ),
                           ),
                         ),
+                  ],
+                  if (b['grid'] is Map) ...[
+                    const SizedBox(height: 16),
+                    GridCard(grid: Map<String, dynamic>.from(b['grid'] as Map)),
                   ],
                   if (mode == 'shadow' || mode == 'live') ...[
                     const SizedBox(height: 16),

@@ -72,6 +72,8 @@ class Bot(models.Model):
     )
     commission_pct = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     commission_hwm = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
+    # Engine-managed state for stateful strategies (grid lots, reference price).
+    strategy_state = models.JSONField(default=dict, blank=True)
     # Scalping: force an exit once a position has been open this long.
     max_hold_minutes = models.PositiveIntegerField(null=True, blank=True)
     leverage = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("1"))

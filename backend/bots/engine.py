@@ -317,6 +317,83 @@ def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
         accrue_commission(bot, pos)
 
 
+def _run_grid_tick(bot: Bot, adapter, pos: Position, ctx: RiskContext, mark: Decimal,
+                   peak: Decimal, candle_ts: int, funding) -> dict[str, Any]:
+    """Grid bots (bots/grid.py): one lot per line, partial sells. Stop-loss /
+    take-profit were checked before we got here; the drawdown limit and the
+    account risk guard block buys only."""
+    from bots import grid
+    from bots.guard import entry_block_reason
+
+    state = dict(bot.strategy_state or {})
+    equity = _equity(bot, pos, mark)
+    result: dict[str, Any] = {
+        "ok": True, "bot_id": str(bot.id), "intent": Intent.HOLD.value, "allowed": True,
+        "reason": "Grid: no line crossed", "equity": str(equity), "mark": str(mark),
+        "candle_ts": candle_ts,
+    }
+    if funding:
+        result["funding"] = str(funding)
+    if state.get("last_candle_ts") == candle_ts:
+        result["reason"] = "Grid: candle already processed"
+        _touch_bot(bot, peak)
+        return result
+
+    params = bot.strategy_params or {}
+    budget = bot.allocation * bot.max_position_pct / Decimal("100")
+    gate = risk_manager.check_entry(ctx, Signal(Intent.ENTER_LONG, Decimal("1"), "grid"))
+    buy_cap = gate.size_pct * bot.allocation if gate.allowed else Decimal("0")
+    blocked = None if gate.allowed else gate.reason
+    levels = int(params.get("levels", 10)) or 1
+    guard = entry_block_reason(bot, budget / levels)
+    if guard:
+        blocked = guard
+        result["guard"] = guard
+
+    res = grid.step(params=params, state=state, mark=mark, position_qty=pos.quantity,
+                    budget=budget, buy_cap=buy_cap, buys_blocked=blocked)
+    fills = []
+    for action in res.actions:
+        intent = Intent.ENTER_LONG if action.side == "buy" else Intent.EXIT_LONG
+        coid = client_order_id(bot.id, f"grid-{action.side}", candle_ts)
+        try:
+            extra = {}
+            if getattr(adapter, "supports_reduce_only", False):
+                extra["reduce_only"] = action.side == "sell"
+            order = _await(adapter, adapter.place_order(
+                symbol=bot.symbol, side=ORDER_SIDE[intent], quantity=action.quantity,
+                client_order_id=coid, **extra))
+        except BrokerError as exc:
+            bot.last_error = str(exc)[:2000]
+            bot.status = Bot.Status.ERROR
+            bot.save(update_fields=["last_error", "status", "updated_at"])
+            return {"ok": False, "error": str(exc), "retryable": exc.retryable}
+        _apply_fill(bot, pos, order, action.reason)
+        pos = _position_for(bot)
+        fills.append({"client_order_id": order.client_order_id, "price": str(order.price),
+                      "quantity": str(order.quantity), "side": order.side.value})
+        result.update({"intent": intent.value, "reason": action.reason})
+    if blocked and not res.actions and res.state.get("blocked"):
+        RiskRejection.objects.create(bot=bot, reason=blocked[:255], detail=result)
+        res.state.pop("blocked", None)
+
+    state = res.state
+    state["last_candle_ts"] = candle_ts
+    bot.strategy_state = state
+    bot.save(update_fields=["strategy_state", "updated_at"])
+    equity = _equity(bot, pos, mark)
+    result["equity"] = str(equity)
+    if fills:
+        result["fills"] = fills
+        result["fill"] = fills[-1]
+    result["position"] = str(pos.quantity)
+    result["grid"] = grid.describe(state, params)
+    _snapshot(bot, equity, mark)
+    _touch_bot(bot, max(peak, equity))
+    _publish_tick(bot, result)
+    return result
+
+
 def _snapshot(bot: Bot, equity: Decimal, mark: Decimal) -> None:
     EquitySnapshot.objects.create(
         bot=bot,
@@ -427,6 +504,8 @@ def _run_tick(bot_id) -> dict[str, Any]:
     )
 
     strategy = get_strategy(bot.strategy_key)
+    if getattr(strategy, "uses_own_engine", False) and risk_manager.forced_exit(ctx) is None:
+        return _run_grid_tick(bot, adapter, pos, ctx, mark, peak, candle_ts, funding)
     strat_candles = [
         StrategyCandle(c.open, c.high, c.low, c.close, c.volume, c.ts) for c in candles
     ]
