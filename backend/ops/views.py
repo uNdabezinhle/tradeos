@@ -28,6 +28,7 @@ class HealthView(APIView):
                 "status": "ok" if db_ok else "degraded",
                 "time": timezone.now().isoformat(),
                 "live_trading_enabled": getattr(settings, "LIVE_TRADING_ENABLED", False),
+                "demo_cash_enabled": _demo_cash_enabled(),
                 "legal_live_approved": getattr(settings, "LEGAL_LIVE_APPROVED", False),
                 "billing_enabled": getattr(settings, "BILLING_ENABLED", False),
                 "database": "up" if db_ok else "down",
@@ -135,3 +136,12 @@ class MetricsView(APIView):
                 "bots_error": Bot.objects.filter(status=Bot.Status.ERROR).count(),
             }
         )
+
+
+def _demo_cash_enabled() -> bool:
+    try:
+        from wallet.demo_cash import blocked_reason
+
+        return blocked_reason() is None
+    except Exception:  # health must never fail on this
+        return False

@@ -295,6 +295,11 @@ WALLET_MIN_DEPOSIT_ZAR = os.environ.get("WALLET_MIN_DEPOSIT_ZAR", "100")
 WALLET_MAX_DEPOSIT_ZAR = os.environ.get("WALLET_MAX_DEPOSIT_ZAR", "50000")
 WALLET_MIN_WITHDRAWAL_USDT = os.environ.get("WALLET_MIN_WITHDRAWAL_USDT", "10")
 WALLET_MAX_WITHDRAWAL_USDT_PER_DAY = os.environ.get("WALLET_MAX_WITHDRAWAL_USDT_PER_DAY", "5000")
+# Demo cash (bookkeeping credit to try bots). Always on in DEBUG; on servers it
+# needs DEMO_CASH_ENABLED and turns itself off if any real-money flag is on.
+DEMO_CASH_ENABLED = os.environ.get("DEMO_CASH_ENABLED", "False").lower() in ("1", "true", "yes")
+DEMO_CASH_MAX_SEED = os.environ.get("DEMO_CASH_MAX_SEED", "10000")
+DEMO_CASH_MAX_BALANCE = os.environ.get("DEMO_CASH_MAX_BALANCE", "100000")
 STRIPE_PUBLISHABLE_KEY = os.environ.get("STRIPE_PUBLISHABLE_KEY", "")
 STRIPE_SECRET_KEY = os.environ.get("STRIPE_SECRET_KEY", "")
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")

@@ -15,6 +15,28 @@ class WalletScreen extends StatefulWidget {
 class _WalletScreenState extends State<WalletScreen> {
   bool seeding = false;
   String? message;
+  bool messageIsError = false;
+  bool demoEnabled = true;
+  String? demoReason;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadDemoStatus());
+  }
+
+  Future<void> _loadDemoStatus() async {
+    try {
+      final st = await context.read<PortfolioState>().demoCashStatus();
+      if (!mounted) return;
+      setState(() {
+        demoEnabled = st['enabled'] == true;
+        demoReason = st['reason'] as String?;
+      });
+    } catch (_) {
+      // Older server without the status endpoint: leave the button on.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +75,7 @@ class _WalletScreenState extends State<WalletScreen> {
                     ),
                     const SizedBox(height: 16),
                     ElevatedButton(
-                      onPressed: seeding
+                      onPressed: seeding || !demoEnabled
                           ? null
                           : () async {
                               setState(() {
@@ -62,9 +84,15 @@ class _WalletScreenState extends State<WalletScreen> {
                               });
                               try {
                                 await portfolio.seedCash('10000');
-                                setState(() => message = 'Seeded 10,000 USDT (demo ledger only).');
+                                setState(() {
+                                  message = 'Seeded 10,000 USDT (demo ledger only).';
+                                  messageIsError = false;
+                                });
                               } catch (e) {
-                                setState(() => message = e.toString());
+                                setState(() {
+                                  message = e.toString();
+                                  messageIsError = true;
+                                });
                               } finally {
                                 setState(() => seeding = false);
                               }
@@ -75,11 +103,19 @@ class _WalletScreenState extends State<WalletScreen> {
                               height: 18,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Seed demo cash (DEBUG)'),
+                          : const Text('Seed demo cash'),
                     ),
+                    if (!demoEnabled && demoReason != null) ...[
+                      const SizedBox(height: 8),
+                      Text(demoReason!,
+                          style: const TextStyle(fontSize: 12, color: TradeosColors.textMuted)),
+                    ],
                     if (message != null) ...[
                       const SizedBox(height: 8),
-                      Text(message!, style: const TextStyle(fontSize: 12, color: TradeosColors.profit)),
+                      Text(message!,
+                          style: TextStyle(
+                              fontSize: 12,
+                              color: messageIsError ? TradeosColors.loss : TradeosColors.profit)),
                     ],
                   ],
                 ),

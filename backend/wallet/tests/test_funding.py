@@ -234,3 +234,11 @@ def test_overview(funded):
     o = api(alice).get("/api/v1/wallet/funding/").data
     assert o["mode"] == "sandbox" and o["cash"].startswith("500")
     assert o["rates_zar_per_usdt"] == {"deposit": "18.180000", "withdrawal": "17.820000"}
+
+
+def test_demo_cash_never_withdrawable_when_live(funded, monkeypatch):
+    alice, pm = funded  # 500 USDT of seeded demo cash
+    monkeypatch.setattr(funding, "mode", lambda: "live")
+    with pytest.raises(funding.FundingError) as exc:
+        funding.request_withdrawal(alice, "100", pm.id)
+    assert exc.value.code == "demo_cash" and cash(alice) == D("500")

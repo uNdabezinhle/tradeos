@@ -43,6 +43,10 @@ services:
       CREDENTIAL_KEY: ${CREDENTIAL_KEY:?set CREDENTIAL_KEY in .env}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8080,http://127.0.0.1:8080}
+      # Demo cash (bookkeeping only). Turns itself off if any real-money flag is on.
+      DEMO_CASH_ENABLED: ${DEMO_CASH_ENABLED:-True}
+      DEMO_CASH_MAX_SEED: ${DEMO_CASH_MAX_SEED:-10000}
+      DEMO_CASH_MAX_BALANCE: ${DEMO_CASH_MAX_BALANCE:-100000}
     restart: unless-stopped
 
   worker:
