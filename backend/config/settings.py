@@ -59,6 +59,7 @@ INSTALLED_APPS = [
     "pools",
     "notifications",
     "tax",
+    "competitions",
 ]
 
 MIDDLEWARE = [

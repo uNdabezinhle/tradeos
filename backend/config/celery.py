@@ -34,6 +34,10 @@ app.conf.beat_schedule = {
         "task": "wallet.tasks.expire_stale_deposits",
         "schedule": 3600.0,
     },
+    "advance-competitions": {
+        "task": "competitions.tasks.advance_competitions",
+        "schedule": 120.0,
+    },
     "reconcile-live-bots": {
         "task": "bots.tasks.reconcile_all_live",
         "schedule": 300.0,

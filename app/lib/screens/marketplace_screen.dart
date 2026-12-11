@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/api_client.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import 'competitions_screen.dart';
 import 'pools_screen.dart';
 
 /// Browse bots other traders share, copy one onto your demo wallet, and see
@@ -44,11 +45,14 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   Widget build(BuildContext context) {
     final rows = ((data?['results'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
       appBar: AppBar(
         title: const Text('Community'),
-        bottom: const TabBar(tabs: [Tab(text: 'Bot marketplace'), Tab(text: 'Pools')]),
+        bottom: const TabBar(
+          isScrollable: true,
+          tabs: [Tab(text: 'Bot marketplace'), Tab(text: 'Pools'), Tab(text: 'Contests')],
+        ),
         actions: [
           IconButton(
             tooltip: 'My earnings & copies',
@@ -93,6 +97,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
         ),
       ),
        const PoolsTab(),
+        const ContestsTab(),
       ]),
     ),
     );

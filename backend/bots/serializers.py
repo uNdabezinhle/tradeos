@@ -379,6 +379,15 @@ class BotSerializer(serializers.ModelSerializer):
         validated_data.pop("acknowledge_live_risk", None)
         validated_data.pop("preset", None)
         validated_data.pop("custom_strategy_id", None)
+        if hasattr(instance, "competition_entry"):
+            frozen = {"strategy_key", "strategy_params", "interval", "symbol", "venue",
+                      "stop_loss_pct", "take_profit_pct", "max_position_pct", "max_drawdown_pct",
+                      "max_hold_minutes", "allow_short", "leverage", "allocation",
+                      "execution_mode"}
+            if any(f in validated_data and validated_data[f] != getattr(instance, f)
+                   for f in frozen):
+                raise serializers.ValidationError(
+                    {"detail": ["Competition bots can't be changed while entered."]})
         if hasattr(instance, "pool"):
             locked = {"strategy_key", "strategy_params", "interval", "symbol", "venue",
                       "stop_loss_pct", "take_profit_pct", "max_position_pct", "max_drawdown_pct",

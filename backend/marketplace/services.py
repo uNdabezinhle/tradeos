@@ -77,6 +77,8 @@ def publish(user, bot: Bot, *, title: str, description: str, commission_pct,
             reveal_params: bool) -> Listing:
     if bot.owner_id != user.id:
         raise MarketplaceError("You can only list your own bots.", "not_owner")
+    if hasattr(bot, "competition_entry"):
+        raise MarketplaceError("Competition bots can't be listed.", "competition_bot")
     if hasattr(bot, "pool"):
         raise MarketplaceError("Pool bots can't be listed.", "pool_bot")
     if hasattr(bot, "listing"):

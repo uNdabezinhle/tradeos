@@ -55,6 +55,12 @@ class BotViewSet(viewsets.ModelViewSet):
                     {"detail": str(exc), "code": exc.code},
                     status=status.HTTP_403_FORBIDDEN,
                 )
+        if hasattr(bot, "competition_entry"):
+            from competitions.services import phase_now
+
+            if phase_now(bot.competition_entry.competition) != "active":
+                return Response({"detail": "This competition isn't running.",
+                                 "code": "competition"}, status=status.HTTP_403_FORBIDDEN)
         from bots.guard import start_block_reason
 
         blocked = start_block_reason(request.user, bot)
@@ -148,6 +154,8 @@ class BotViewSet(viewsets.ModelViewSet):
             blockers.append(str(exc))
         if bot.venue == "paper":
             blockers.append("Paper bots have no real exchange; recreate it on a real venue.")
+        if hasattr(bot, "competition_entry"):
+            blockers.append("Competition bots stay on the demo wallet.")
         if hasattr(bot, "pool") and not (
             getattr(settings, "POOLS_LIVE_ENABLED", False)
             and getattr(settings, "LEGAL_LIVE_APPROVED", False)
