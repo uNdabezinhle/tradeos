@@ -222,7 +222,7 @@ CREDENTIAL_DATA_VENUES = {"metatrader"}
 MAX_LEVERAGE = 5
 
 VENUE_LABELS = {
-    "paper": "Paper (synthetic)",
+    "paper": "Paper (real prices, simulated fills)",
     "binance": "Binance (shadow data)",
     "binance_futures": "Binance futures (long & short)",
     "metatrader": "MetaTrader 4/5 (forex, gold, indices)",

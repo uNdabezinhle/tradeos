@@ -327,6 +327,9 @@ METAAPI_TOKEN = os.environ.get("METAAPI_TOKEN", "")
 METAAPI_ACCOUNT_ID = os.environ.get("METAAPI_ACCOUNT_ID", "")
 METAAPI_REGION = os.environ.get("METAAPI_REGION", "new-york")
 
+# Where paper/simulated bots get prices: "binance" = real public mainnet data
+# (read-only, no keys; fills stay simulated), "" = fixed synthetic price.
+PAPER_MARKET_DATA = os.environ.get("PAPER_MARKET_DATA", "binance")
 BINANCE_TESTNET = os.environ.get("BINANCE_TESTNET", "True").lower() in ("1", "true", "yes")
 
 SENTRY_DSN = os.environ.get("SENTRY_DSN", "")

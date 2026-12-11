@@ -73,7 +73,7 @@ def build_adapter(venue: str, mode: str, **kwargs) -> BrokerAdapter:
         raise BrokerError(f"Live adapter for {venue} is not available.", code="unknown_venue")
 
     if mode == "simulated" or venue in ("paper", "simulated"):
-        return PaperBroker()
+        return PaperBroker(market_data=_paper_market_data())
 
     if venue == "metatrader":
         from brokers.metatrader import ShadowMetaTraderAdapter
@@ -123,3 +123,22 @@ def _metatrader_kwargs(kwargs: dict) -> dict:
         "region": extra.get("region") or getattr(settings, "METAAPI_REGION", "new-york"),
         "symbol_suffix": extra.get("symbol_suffix", ""),
     }
+
+
+def _paper_market_data():
+    """Real prices for paper/simulated bots (fills stay simulated).
+
+    PAPER_MARKET_DATA: "binance" (default; public mainnet data, no keys) or ""
+    for the fixed synthetic price. Off under tests so nothing hits the network.
+    """
+    from django.conf import settings
+
+    if getattr(settings, "TESTING", False):
+        return None
+    source = (getattr(settings, "PAPER_MARKET_DATA", "binance") or "").lower()
+    if source == "binance":
+        from brokers.binance import BinancePublicAdapter
+
+        return BinancePublicAdapter(testnet=False)
+    return None
+

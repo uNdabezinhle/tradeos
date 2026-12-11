@@ -1,6 +1,10 @@
 """
 Internal paper matching engine.
 
+Prices: with a `market_data` adapter (registry wires Binance public data for
+USDT pairs, see PAPER_MARKET_DATA) quotes and candles are real; otherwise, or
+when the feed fails, a fixed synthetic price is used (local dev / tests).
+
 Fill model is deliberately pessimistic (FR-037):
 - Buys at ask, sells at bid (never mid)
 - Square-root market impact scaled to order size
@@ -9,6 +13,7 @@ Fill model is deliberately pessimistic (FR-037):
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from decimal import Decimal
@@ -23,6 +28,8 @@ from brokers.base import (
     Quote,
     SymbolSpec,
 )
+
+log = logging.getLogger(__name__)
 
 # Default taker fee by asset class (crypto)
 DEFAULT_TAKER_FEE = Decimal("0.001")  # 10 bps
@@ -41,7 +48,9 @@ class PaperBroker(BrokerAdapter):
         candles: dict[str, list[Candle]] | None = None,
         fee_rate: Decimal = DEFAULT_TAKER_FEE,
         impact_coefficient: Decimal = Decimal("0.0001"),
+        market_data: BrokerAdapter | None = None,
     ):
+        self._market_data = market_data
         self._quotes = quotes or {}
         self._candles = candles or {}
         self._fee_rate = fee_rate
@@ -61,7 +70,17 @@ class PaperBroker(BrokerAdapter):
     async def get_symbols(self) -> list[SymbolSpec]:
         return list(self._specs.values())
 
+    def _real_feed(self, symbol: str) -> bool:
+        return self._market_data is not None and symbol.upper().endswith("/USDT")
+
     async def get_quote(self, symbol: str) -> Quote:
+        if symbol not in self._quotes and self._real_feed(symbol):
+            try:
+                q = await self._market_data.get_quote(symbol)
+                if q.bid <= q.ask:
+                    return q
+            except Exception as exc:  # network / venue hiccup → synthetic
+                log.warning("paper market data quote failed for %s: %s", symbol, exc)
         if symbol not in self._quotes:
             # Synthetic default for local/dev
             from brokers.markets import reference_price
@@ -86,6 +105,12 @@ class PaperBroker(BrokerAdapter):
         self, symbol: str, interval: str, limit: int = 200
     ) -> list[Candle]:
         series = self._candles.get(symbol, [])
+        if not series and self._real_feed(symbol):
+            try:
+                series = await self._market_data.get_candles(symbol, interval, limit)
+            except Exception as exc:
+                log.warning("paper market data candles failed for %s: %s", symbol, exc)
+                series = []
         if not series:
             # Generate flat synthetic series for warmup
             q = await self.get_quote(symbol)
@@ -103,6 +128,10 @@ class PaperBroker(BrokerAdapter):
                 for i in range(limit)
             ]
         return series[-limit:]
+
+    async def aclose(self) -> None:
+        if self._market_data is not None and hasattr(self._market_data, "aclose"):
+            await self._market_data.aclose()
 
     async def get_balances(self) -> dict[str, Decimal]:
         return dict(self._balances)
