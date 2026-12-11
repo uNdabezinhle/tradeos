@@ -83,6 +83,10 @@ def deliver_now(notification_id: str) -> dict[str, str]:
     out: dict[str, str] = dict(n.delivered or {})
     if prefs.email_enabled and prefs.wants("email", n.kind) and "email" not in out:
         out["email"] = _send_email(n)
+    if prefs.push_enabled and prefs.wants("push", n.kind) and "push" not in out:
+        result = _send_push(n)
+        if result:
+            out["push"] = result
     if (prefs.telegram_enabled and prefs.telegram_chat_id and prefs.wants("telegram", n.kind)
             and "telegram" not in out):
         out["telegram"] = send_telegram(prefs.telegram_chat_id, f"*{_md(n.title)}*\n{_md(n.body)}")
@@ -90,6 +94,26 @@ def deliver_now(notification_id: str) -> dict[str, str]:
         n.delivered = out
         n.save(update_fields=["delivered"])
     return out
+
+
+def _send_push(n: Notification) -> str | None:
+    from notifications import push
+    from notifications.models import PushDevice
+
+    devices = list(PushDevice.objects.filter(user=n.user))
+    if not devices:
+        return None
+    sent = 0
+    for d in devices:
+        r = push.send(d.token, n.title, n.body,
+                      {"kind": n.kind, "notification_id": str(n.id), **(n.data or {})})
+        if r == "sent":
+            sent += 1
+        elif r == "invalid":
+            d.delete()
+        elif r.startswith("skipped"):
+            return r
+    return f"sent to {sent}/{len(devices)}" if sent else "failed"
 
 
 def _send_email(n: Notification) -> str:

@@ -397,3 +397,6 @@ TRADINGVIEW_ENFORCE_IPS = os.environ.get("TRADINGVIEW_ENFORCE_IPS", "False").low
 
 # Luno vs Binance premium: assumed fees + withdrawal costs for a round trip, in %.
 PREMIUM_ROUND_TRIP_COST_PCT = os.environ.get("PREMIUM_ROUND_TRIP_COST_PCT", "1.0")
+
+# Firebase Cloud Messaging: service-account JSON (inline or a file path).
+FCM_SERVICE_ACCOUNT_JSON = os.environ.get("FCM_SERVICE_ACCOUNT_JSON", "")

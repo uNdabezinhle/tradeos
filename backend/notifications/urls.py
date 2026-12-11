@@ -11,4 +11,5 @@ urlpatterns = [
     path("telegram/webhook/<str:secret>/", views.telegram_webhook,
          name="notifications-telegram-webhook"),
     path("test/", views.send_test, name="notifications-test"),
+    path("push/devices/", views.push_device, name="notifications-push-device"),
 ]

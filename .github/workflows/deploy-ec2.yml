@@ -70,9 +70,27 @@ jobs:
           cache: true
       - name: Build web
         working-directory: app
+        env:
+          # Optional repository variables; push stays off without them.
+          FIREBASE_API_KEY: ${{ vars.FIREBASE_API_KEY }}
+          FIREBASE_APP_ID: ${{ vars.FIREBASE_WEB_APP_ID }}
+          FIREBASE_MESSAGING_SENDER_ID: ${{ vars.FIREBASE_MESSAGING_SENDER_ID }}
+          FIREBASE_PROJECT_ID: ${{ vars.FIREBASE_PROJECT_ID }}
+          FIREBASE_VAPID_KEY: ${{ vars.FIREBASE_VAPID_KEY }}
         run: |
           flutter pub get
-          flutter build web --release --dart-define="TRADEOS_API=https://$DOMAIN"
+          if [ -n "$FIREBASE_API_KEY" ]; then
+            sed -i -e "s|__FIREBASE_API_KEY__|$FIREBASE_API_KEY|" \
+                   -e "s|__FIREBASE_APP_ID__|$FIREBASE_APP_ID|" \
+                   -e "s|__FIREBASE_MESSAGING_SENDER_ID__|$FIREBASE_MESSAGING_SENDER_ID|" \
+                   -e "s|__FIREBASE_PROJECT_ID__|$FIREBASE_PROJECT_ID|" web/firebase-messaging-sw.js
+          fi
+          flutter build web --release --dart-define="TRADEOS_API=https://$DOMAIN" \
+            --dart-define="FIREBASE_API_KEY=$FIREBASE_API_KEY" \
+            --dart-define="FIREBASE_APP_ID=$FIREBASE_APP_ID" \
+            --dart-define="FIREBASE_MESSAGING_SENDER_ID=$FIREBASE_MESSAGING_SENDER_ID" \
+            --dart-define="FIREBASE_PROJECT_ID=$FIREBASE_PROJECT_ID" \
+            --dart-define="FIREBASE_VAPID_KEY=$FIREBASE_VAPID_KEY"
           tar -czf "$RUNNER_TEMP/web.tar.gz" -C build/web .
           ls -lh "$RUNNER_TEMP/web.tar.gz"
 

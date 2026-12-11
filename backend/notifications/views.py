@@ -99,3 +99,32 @@ def telegram_webhook(request, secret):
         return Response(status=status.HTTP_404_NOT_FOUND)
     handle_telegram_update(request.data if isinstance(request.data, dict) else {})
     return Response({"ok": True})
+
+
+@api_view(["POST", "DELETE"])
+@permission_classes([IsAuthenticated])
+def push_device(request):
+    """POST {token, platform, label} registers this device; DELETE {token} removes it."""
+    from notifications.models import PushDevice
+    from notifications.push import configured
+
+    token = str(request.data.get("token") or "").strip()
+    if not token or len(token) > 512:
+        return Response({"detail": "token is required."}, status=status.HTTP_400_BAD_REQUEST)
+    if request.method == "DELETE":
+        PushDevice.objects.filter(user=request.user, token=token).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    platform = request.data.get("platform", "android")
+    if platform not in PushDevice.Platform.values:
+        return Response({"detail": "platform must be android, ios or web."},
+                        status=status.HTTP_400_BAD_REQUEST)
+    # A token belongs to one install: if another account had it, move it here.
+    dev, _ = PushDevice.objects.update_or_create(
+        token=token, defaults={"user": request.user, "platform": platform,
+                               "label": str(request.data.get("label") or "")[:80]})
+    if request.user.push_devices.count() > 10:  # keep the 10 most recent installs
+        stale = list(request.user.push_devices.order_by("-last_seen_at")
+                     .values_list("id", flat=True)[10:])
+        request.user.push_devices.filter(id__in=stale).delete()
+    return Response({"registered": True, "server_configured": configured()},
+                    status=status.HTTP_201_CREATED)

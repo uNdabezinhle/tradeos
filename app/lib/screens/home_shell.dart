@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/auth_state.dart';
 import '../services/feed_socket.dart';
 import '../services/portfolio_state.dart';
+import '../services/push_service.dart';
 import '../theme/tokens.dart';
 import 'alerts_screen.dart';
 import 'backtest_screen.dart';
@@ -35,6 +36,7 @@ class _HomeShellState extends State<HomeShell> {
       portfolio.refreshUnread();
       if (!mounted) return;
       final auth = context.read<AuthState>();
+      PushService.register(auth.api);
       _feed = FeedSocket(auth.api);
       _feed!.events.listen((event) {
         if (event['type'] == 'bot.tick') {

@@ -25,10 +25,33 @@ DEFAULT_EVENTS = {
     "email": {Kind.FILL: False, Kind.RISK_EXIT: True, Kind.BOT_ERROR: True,
               Kind.DEMOTION: True, Kind.RISK_GUARD: True, Kind.PAYOUT: True,
               Kind.WALLET: True, Kind.SYSTEM: True, Kind.MARKET: True},
+    "push": {Kind.FILL: False, Kind.RISK_EXIT: True, Kind.BOT_ERROR: True,
+             Kind.DEMOTION: True, Kind.RISK_GUARD: True, Kind.PAYOUT: True,
+             Kind.WALLET: True, Kind.SYSTEM: True, Kind.MARKET: True},
     "telegram": {Kind.FILL: True, Kind.RISK_EXIT: True, Kind.BOT_ERROR: True,
                  Kind.DEMOTION: True, Kind.RISK_GUARD: True, Kind.PAYOUT: True,
                  Kind.WALLET: True, Kind.SYSTEM: True, Kind.MARKET: True},
 }
+
+
+class PushDevice(models.Model):
+    """A phone / browser registered for Firebase Cloud Messaging."""
+
+    class Platform(models.TextChoices):
+        ANDROID = "android", "Android"
+        IOS = "ios", "iOS"
+        WEB = "web", "Web"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="push_devices")
+    token = models.CharField(max_length=512, unique=True)
+    platform = models.CharField(max_length=8, choices=Platform.choices)
+    label = models.CharField(max_length=80, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_seen_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-last_seen_at"]
 
 
 class NotificationPreference(models.Model):
@@ -36,6 +59,7 @@ class NotificationPreference(models.Model):
                                 related_name="notification_prefs")
     email_enabled = models.BooleanField(default=False)
     telegram_enabled = models.BooleanField(default=False)
+    push_enabled = models.BooleanField(default=True)  # only matters once a device is registered
     telegram_chat_id = models.CharField(max_length=32, blank=True, default="")
     telegram_link_code = models.CharField(max_length=32, blank=True, default="", db_index=True)
     # {"email": {"fill": false, ...}, "telegram": {...}} — missing keys use defaults.

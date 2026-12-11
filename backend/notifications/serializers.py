@@ -13,17 +13,21 @@ class NotificationSerializer(serializers.ModelSerializer):
 
 class PreferenceSerializer(serializers.ModelSerializer):
     telegram_linked = serializers.SerializerMethodField()
+    push_devices = serializers.SerializerMethodField()
     effective = serializers.SerializerMethodField()
     kinds = serializers.SerializerMethodField()
 
     class Meta:
         model = NotificationPreference
-        fields = ("email_enabled", "telegram_enabled", "telegram_linked", "events",
-                  "effective", "kinds")
-        read_only_fields = ("telegram_linked", "effective", "kinds")
+        fields = ("email_enabled", "telegram_enabled", "telegram_linked", "push_enabled",
+                  "push_devices", "events", "effective", "kinds")
+        read_only_fields = ("telegram_linked", "push_devices", "effective", "kinds")
 
     def get_telegram_linked(self, obj) -> bool:
         return bool(obj.telegram_chat_id)
+
+    def get_push_devices(self, obj) -> int:
+        return obj.user.push_devices.count()
 
     def get_effective(self, obj) -> dict:
         return {ch: {k: obj.wants(ch, k) for k in Kind.values} for ch in DEFAULT_EVENTS}

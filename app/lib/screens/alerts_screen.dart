@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../services/portfolio_state.dart';
+import '../services/push_service.dart';
 import '../theme/tokens.dart';
 
 IconData _iconFor(String kind) {
@@ -228,6 +229,26 @@ class _AlertSettingsScreenState extends State<AlertSettingsScreen> {
                       onChanged: (v) => _patch({'email_enabled': v}),
                     ),
                     if (p['email_enabled'] == true) events('email', true),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                Card(
+                  child: Column(children: [
+                    SwitchListTile(
+                      title: const Text('Push to this phone / browser'),
+                      subtitle: Text(
+                        PushService.available
+                            ? '${p['push_devices']} device(s) registered'
+                            : 'Not set up in this build of the app',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      value: p['push_enabled'] == true,
+                      onChanged: (v) async {
+                        if (v) await PushService.register(context.read<PortfolioState>().api);
+                        await _patch({'push_enabled': v});
+                      },
+                    ),
+                    if (p['push_enabled'] == true && PushService.available) events('push', true),
                   ]),
                 ),
                 const SizedBox(height: 12),
