@@ -296,7 +296,7 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               value: venue,
               decoration: const InputDecoration(labelText: 'Venue'),
               items: const [
-                DropdownMenuItem(value: 'paper', child: Text('Paper (synthetic)')),
+                DropdownMenuItem(value: 'paper', child: Text('Paper (real prices, simulated fills)')),
                 DropdownMenuItem(value: 'binance', child: Text('Binance spot (long only)')),
                 DropdownMenuItem(
                     value: 'binance_futures', child: Text('Binance futures (long & short)')),
