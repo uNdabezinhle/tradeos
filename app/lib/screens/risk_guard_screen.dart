@@ -14,6 +14,7 @@ class RiskGuardScreen extends StatefulWidget {
 
 class _RiskGuardScreenState extends State<RiskGuardScreen> {
   Map<String, dynamic>? g;
+  List<Map<String, dynamic>> events = [];
   String? error;
   bool busy = false;
   final _lossPct = TextEditingController();
@@ -46,7 +47,12 @@ class _RiskGuardScreenState extends State<RiskGuardScreen> {
 
   Future<void> _load() async {
     try {
-      final d = await context.read<PortfolioState>().riskGuard();
+      final p = context.read<PortfolioState>();
+      final d = await p.riskGuard();
+      try {
+        final ev = await p.api.get('/api/v1/watchlist/events/?days=45');
+        events = (ev as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      } catch (_) {}
       if (!mounted) return;
       _fill(d);
       setState(() {
@@ -225,6 +231,26 @@ class _RiskGuardScreenState extends State<RiskGuardScreen> {
           ),
           const SizedBox(height: 8),
           FilledButton(onPressed: busy ? null : _save, child: const Text('Save limits')),
+          const SizedBox(height: 24),
+          const Text('Upcoming market events', style: TextStyle(fontWeight: FontWeight.w600)),
+          const Text(
+            'Bots with "Pause around big news" take no new trades around these.',
+            style: TextStyle(fontSize: 12, color: TradeosColors.textMuted),
+          ),
+          if (events.isEmpty)
+            const Text('None in the next 45 days.', style: TextStyle(fontSize: 12)),
+          for (final e in events.take(8))
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Text(e['region'] == 'ZA' ? 'ZA' : e['region'] == 'US' ? 'US' : '🌐',
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              title: Text('${e['title']}', style: const TextStyle(fontSize: 13)),
+              subtitle: Text(
+                DateTime.tryParse('${e['at']}')?.toLocal().toString().substring(0, 16) ?? '${e['at']}',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
           const SizedBox(height: 24),
           OutlinedButton.icon(
             style: OutlinedButton.styleFrom(foregroundColor: TradeosColors.loss),

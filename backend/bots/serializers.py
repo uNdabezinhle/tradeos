@@ -122,6 +122,8 @@ class BotSerializer(serializers.ModelSerializer):
             "trailing_stop_pct",
             "breakeven_trigger_pct",
             "take_profit_ladder",
+            "news_pause_minutes",
+            "news_pause_regions",
             "equity",
             "grid",
             "position_quantity",
@@ -270,6 +272,13 @@ class BotSerializer(serializers.ModelSerializer):
                 attrs["take_profit_ladder"] = clean_ladder(attrs["take_profit_ladder"])
             except ValueError as exc:
                 errors["take_profit_ladder"] = [str(exc)]
+        if attrs.get("news_pause_minutes") is not None and not (
+                5 <= attrs["news_pause_minutes"] <= 24 * 60):
+            errors["news_pause_minutes"] = ["Between 5 and 1440 minutes."]
+        if "news_pause_regions" in attrs:
+            regions = attrs["news_pause_regions"] or []
+            if not isinstance(regions, list) or not set(regions) <= {"ZA", "US", "GLOBAL"}:
+                errors["news_pause_regions"] = ["Use any of ZA, US, GLOBAL (empty = all)."]
         for name, hi in (("trailing_stop_pct", 50), ("breakeven_trigger_pct", 100)):
             v = attrs.get(name)
             if v is not None and not (Decimal("0.1") <= v <= hi):
@@ -404,6 +413,7 @@ class BotSerializer(serializers.ModelSerializer):
                       "stop_loss_pct", "take_profit_pct", "max_position_pct", "max_drawdown_pct",
                       "max_hold_minutes", "allow_short", "leverage", "allocation",
                       "trailing_stop_pct", "breakeven_trigger_pct", "take_profit_ladder",
+                      "news_pause_minutes", "news_pause_regions",
                       "execution_mode"}
             if any(f in validated_data and validated_data[f] != getattr(instance, f)
                    for f in frozen):
@@ -414,6 +424,7 @@ class BotSerializer(serializers.ModelSerializer):
                       "stop_loss_pct", "take_profit_pct", "max_position_pct", "max_drawdown_pct",
                       "max_hold_minutes", "allow_short", "leverage", "allocation",
                       "trailing_stop_pct", "breakeven_trigger_pct", "take_profit_ladder",
+                      "news_pause_minutes", "news_pause_regions",
                       "execution_mode"}
             changed = [f for f in locked if f in validated_data
                        and validated_data[f] != getattr(instance, f)]

@@ -166,3 +166,39 @@ def watch_check(request):
     except Exception as exc:
         return Response({"detail": f"Couldn't load prices: {exc}"},
                         status=status.HTTP_502_BAD_GATEWAY)
+
+
+
+# ------------------------------------------------------------------ events
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def events(request):
+    """GET upcoming market events (?days=30&regions=ZA,US); staff POST to add."""
+    from django.utils.dateparse import parse_datetime
+
+    from markets.events import upcoming
+    from markets.models import EconomicEvent
+
+    if request.method == "POST":
+        if not request.user.is_staff:
+            return Response({"detail": "Only staff can add events."},
+                            status=status.HTTP_403_FORBIDDEN)
+        d = request.data
+        at = parse_datetime(str(d.get("at") or ""))
+        if at is None or d.get("region") not in EconomicEvent.Region.values \
+                or not str(d.get("title") or "").strip():
+            return Response({"detail": "Give title, region (ZA/US/GLOBAL) and an ISO time "
+                                       "with timezone."}, status=status.HTTP_400_BAD_REQUEST)
+        ev, _ = EconomicEvent.objects.get_or_create(
+            title=str(d["title"]).strip()[:120], at=at,
+            defaults={"region": d["region"], "impact": d.get("impact", "high"),
+                      "source_url": str(d.get("source_url") or "")[:200]})
+        return Response({"id": ev.id}, status=status.HTTP_201_CREATED)
+    try:
+        days = max(1, min(int(request.query_params.get("days", 30)), 365))
+    except ValueError:
+        days = 30
+    regions = [r for r in (request.query_params.get("regions") or "").upper().split(",") if r]
+    return Response([{"id": e.id, "title": e.title, "region": e.region, "impact": e.impact,
+                      "at": e.at, "source_url": e.source_url}
+                     for e in upcoming(days, regions)])

@@ -79,6 +79,10 @@ class Bot(models.Model):
                                                 blank=True)
     # [{"at_pct": 3, "sell_pct": 33}, ...]: partial take-profits of the opening size.
     take_profit_ladder = models.JSONField(default=list, blank=True)
+    # News pause: no new entries this many minutes either side of a high-impact
+    # event in these regions (markets.EconomicEvent). None = off.
+    news_pause_minutes = models.PositiveIntegerField(null=True, blank=True)
+    news_pause_regions = models.JSONField(default=list, blank=True)  # [] = all regions
     # Engine-managed state for stateful strategies (grid lots, reference price).
     strategy_state = models.JSONField(default=dict, blank=True)
     # Scalping: force an exit once a position has been open this long.

@@ -70,6 +70,9 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
   String leverage = '1';
   String maxHold = '';
   String trailing = '';
+  bool newsPause = false;
+  String newsMinutes = '60';
+  Set<String> newsRegions = {'US', 'ZA'};
   String breakeven = '';
   // Take-profit ladder rows: [at %, sell %]
   List<List<String>> ladder = [];
@@ -153,6 +156,8 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
         'leverage': _leverageVenues.contains(venue) ? leverage : '1',
         if (maxHold.trim().isNotEmpty) 'max_hold_minutes': int.tryParse(maxHold.trim()),
         if (trailing.trim().isNotEmpty) 'trailing_stop_pct': trailing.trim(),
+        if (newsPause) 'news_pause_minutes': int.tryParse(newsMinutes.trim()) ?? 60,
+        if (newsPause) 'news_pause_regions': newsRegions.toList(),
         if (breakeven.trim().isNotEmpty) 'breakeven_trigger_pct': breakeven.trim(),
         if (ladder.any((r) => r[0].trim().isNotEmpty && r[1].trim().isNotEmpty))
           'take_profit_ladder': [
@@ -526,6 +531,33 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
                   ),
               ],
             ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Pause around big news'),
+              subtitle: const Text(
+                'No new trades around SARB and US Fed rate decisions and other high-impact releases. '
+                'Open trades keep their exits.',
+                style: TextStyle(fontSize: 12, color: TradeosColors.textMuted),
+              ),
+              value: newsPause,
+              onChanged: (v) => setState(() => newsPause = v),
+            ),
+            if (newsPause) ...[
+              Wrap(spacing: 8, children: [
+                for (final r in const [('ZA', 'South Africa'), ('US', 'United States')])
+                  FilterChip(
+                    label: Text(r.$2),
+                    selected: newsRegions.contains(r.$1),
+                    onSelected: (v) => setState(() => v ? newsRegions.add(r.$1) : newsRegions.remove(r.$1)),
+                  ),
+              ]),
+              TextField(
+                decoration: const InputDecoration(labelText: 'Minutes before and after'),
+                keyboardType: TextInputType.number,
+                controller: TextEditingController(text: newsMinutes),
+                onChanged: (v) => newsMinutes = v,
+              ),
+            ],
             const SizedBox(height: 12),
             TextField(
               decoration: const InputDecoration(labelText: 'Max drawdown % (blocks new entries)'),

@@ -78,3 +78,31 @@ class WatchAlert(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["active", "venue", "symbol", "interval"])]
+
+
+class EconomicEvent(models.Model):
+    """Scheduled market-moving releases (rate decisions, inflation, jobs).
+    Bots can pause new entries around high-impact ones."""
+
+    class Region(models.TextChoices):
+        ZA = "ZA", "South Africa"
+        US = "US", "United States"
+        GLOBAL = "GLOBAL", "Global"
+
+    class Impact(models.TextChoices):
+        HIGH = "high", "High"
+        MEDIUM = "medium", "Medium"
+
+    title = models.CharField(max_length=120)
+    region = models.CharField(max_length=8, choices=Region.choices)
+    impact = models.CharField(max_length=8, choices=Impact.choices, default=Impact.HIGH)
+    at = models.DateTimeField(db_index=True)
+    source_url = models.URLField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["at"]
+        constraints = [models.UniqueConstraint(fields=["title", "at"], name="unique_event")]
+
+    def __str__(self) -> str:
+        return f"{self.title} @ {self.at:%Y-%m-%d %H:%M}"

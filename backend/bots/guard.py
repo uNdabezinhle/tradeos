@@ -108,6 +108,11 @@ def exposure(guard: AccountRiskGuard, exclude_bot_id=None) -> Decimal:
 # ------------------------------------------------------------------ gates
 def entry_block_reason(bot: Bot, notional: Decimal) -> str | None:
     """Why a new entry for this bot must be refused, or None."""
+    from markets.events import entry_block_reason as news_block
+
+    news = news_block(bot)
+    if news:
+        return news
     guard = _existing(bot.owner_id)
     if guard is None or not guard.enabled:
         return None
