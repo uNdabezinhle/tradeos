@@ -513,7 +513,7 @@ class _StrategyEditorScreenState extends State<StrategyEditorScreen> {
               padding: const EdgeInsets.all(12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 for (final e in explain!.entries) ...[
-                  Text(_sectionLabels['${e.key}'] ?? '${e.key}',
+                  Text(_sectionLabels[e.key] ?? e.key,
                       style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
                   Text('${e.value}', style: const TextStyle(fontSize: 13)),
                   const SizedBox(height: 6),
