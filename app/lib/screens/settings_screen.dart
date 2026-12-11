@@ -9,6 +9,7 @@ import 'alerts_screen.dart';
 import 'risk_guard_screen.dart';
 import 'seats_screen.dart';
 import 'subscription_screen.dart';
+import 'tax_report_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -168,6 +169,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const AlertSettingsScreen()),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: const Text('Tax report (SARS)'),
+              subtitle: const Text(
+                'Tax-year gains for your return, with a CSV export',
+                style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const TaxReportScreen()),
               ),
             ),
           ),

@@ -58,6 +58,7 @@ INSTALLED_APPS = [
     "marketplace",
     "pools",
     "notifications",
+    "tax",
 ]
 
 MIDDLEWARE = [

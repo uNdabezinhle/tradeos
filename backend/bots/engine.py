@@ -261,6 +261,20 @@ def _await(adapter, coro):
     return asyncio.run(_run())
 
 
+def _fx_zar(symbol: str, mode: str) -> Decimal | None:
+    """Rand per unit of the pair's quote currency, recorded on live fills for
+    tax reports. Never fails a fill: unknown → None."""
+    from tax.fx import zar_per_quote
+
+    if mode != Bot.ExecutionMode.LIVE:
+        return None
+    try:
+        return zar_per_quote(symbol)
+    except Exception:
+        logger.debug("No ZAR rate for %s", symbol, exc_info=True)
+        return None
+
+
 def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
     if Trade.objects.filter(client_order_id=order.client_order_id).exists():
         return
@@ -277,6 +291,7 @@ def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
         signal_reason=reason,
         execution_mode=bot.execution_mode,
         executed_at=timezone.now(),
+        fx_zar=_fx_zar(order.symbol, bot.execution_mode),
     )
 
     with transaction.atomic():

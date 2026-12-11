@@ -140,6 +140,8 @@ class Trade(models.Model):
     signal_reason = models.TextField()
     execution_mode = models.CharField(max_length=16)
     executed_at = models.DateTimeField()
+    # Rand per unit of the quote currency at fill time (tax reporting); null if unknown.
+    fx_zar = models.DecimalField(max_digits=20, decimal_places=8, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
