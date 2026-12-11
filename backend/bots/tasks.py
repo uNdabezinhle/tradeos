@@ -85,8 +85,9 @@ def risk_check_bot(self, bot_id: str):
 
 @shared_task
 def fast_risk_checks():
-    """Every ~10s: scalping bots with an open position get their exits checked
-    on the live price instead of waiting for the next candle."""
+    """Every ~10s: scalping bots, and bots using trailing / break-even stops or a
+    take-profit ladder, get their exits checked on the live price instead of
+    waiting for the next candle."""
     from django.db.models import Q
 
     from bots.engine import FAST_RISK_INTERVALS
@@ -96,7 +97,9 @@ def fast_risk_checks():
         return {"dispatched": 0, "paused": True}
     bots = (
         Bot.objects.filter(status=Bot.Status.RUNNING)
-        .filter(Q(interval__in=FAST_RISK_INTERVALS) | Q(max_hold_minutes__isnull=False))
+        .filter(Q(interval__in=FAST_RISK_INTERVALS) | Q(max_hold_minutes__isnull=False)
+                | Q(trailing_stop_pct__isnull=False) | Q(breakeven_trigger_pct__isnull=False)
+                | ~Q(take_profit_ladder=[]))
         .filter(positions__quantity__isnull=False)
         .exclude(positions__quantity=0)
         .values_list("id", flat=True)
@@ -122,6 +125,19 @@ def _two_way_kwargs(payload: dict) -> dict:
         "leverage": max(Decimal("1"), min(lev, Decimal("5"))),
         "funding_rate_8h": Decimal(str(payload.get("funding_rate_8h", default_funding))),
     }
+
+
+def _exit_kwargs(payload: dict) -> dict:
+    """Trailing / break-even stops and take-profit ladder for backtests."""
+    from decimal import Decimal
+
+    def dec(name):
+        v = payload.get(name)
+        return Decimal(str(v)) if v not in (None, "") else None
+
+    return {"trailing_stop_pct": dec("trailing_stop_pct"),
+            "breakeven_trigger_pct": dec("breakeven_trigger_pct"),
+            "take_profit_ladder": payload.get("take_profit_ladder") or None}
 
 
 def _load_candles(payload: dict):
@@ -192,6 +208,7 @@ def run_backtest_task(payload: dict) -> dict:
         stop_loss_pct=Decimal(str(stop)) if stop is not None else Decimal("5"),
         take_profit_pct=Decimal(str(take)) if take is not None else None,
         **_two_way_kwargs(payload),
+        **_exit_kwargs(payload),
     )
     return {
         "status": "complete",
@@ -289,7 +306,7 @@ def run_optimize_task(payload: dict) -> dict:
     stop = payload.get("stop_loss_pct")
     take = payload.get("take_profit_pct")
     dd = payload.get("max_drawdown_pct")
-    kw = _two_way_kwargs(payload)
+    kw = {**_two_way_kwargs(payload), **_exit_kwargs(payload)}
     result = optimize(
         strategy_key=payload["strategy_key"],
         base_params=payload.get("strategy_params") or {},

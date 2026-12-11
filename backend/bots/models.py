@@ -72,6 +72,13 @@ class Bot(models.Model):
     )
     commission_pct = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     commission_hwm = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
+    # Smarter exits (bots/exits.py). All optional.
+    trailing_stop_pct = models.DecimalField(max_digits=6, decimal_places=2, null=True,
+                                            blank=True)
+    breakeven_trigger_pct = models.DecimalField(max_digits=6, decimal_places=2, null=True,
+                                                blank=True)
+    # [{"at_pct": 3, "sell_pct": 33}, ...]: partial take-profits of the opening size.
+    take_profit_ladder = models.JSONField(default=list, blank=True)
     # Engine-managed state for stateful strategies (grid lots, reference price).
     strategy_state = models.JSONField(default=dict, blank=True)
     # Scalping: force an exit once a position has been open this long.
@@ -112,6 +119,11 @@ class Position(models.Model):
     opened_at = models.DateTimeField(null=True, blank=True)  # when it left flat
     # Simulated futures funding folded into realised_pnl, tracked for display.
     funding_pnl = models.DecimalField(max_digits=32, decimal_places=12, default=Decimal("0"))
+    # Smarter exits: best price since the position opened (trailing stop) and
+    # {"initial": qty, "be": armed, "ladder": [steps done]}.
+    extreme_price = models.DecimalField(max_digits=32, decimal_places=12, null=True,
+                                        blank=True)
+    exit_state = models.JSONField(default=dict, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

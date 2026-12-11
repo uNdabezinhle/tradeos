@@ -42,6 +42,8 @@ class RiskDecision:
     reason: str
     size_pct: Decimal = Decimal("0")  # fraction of allocation to deploy (0–1)
     override: bool = False  # True when SL/TP forced the intent
+    exit_fraction: Decimal = Decimal("1")  # share of the open position to close
+    ladder_step: int | None = None  # take-profit ladder step this exit completes
 
 
 @dataclass
@@ -60,6 +62,13 @@ class RiskContext:
     leverage: Decimal = Decimal("1")
     held_seconds: int | None = None  # how long the open position has been held
     max_hold_seconds: int | None = None  # scalping: close after this long
+    # Smarter exits (bots/exits.py keeps their per-position state).
+    trailing_stop_pct: Decimal | None = None
+    extreme_price: Decimal | None = None  # best price since entry
+    breakeven_armed: bool = False  # profit reached the trigger: stop now at entry
+    tp_ladder: tuple = ()  # ((at_pct, sell_pct), ...) sorted by at_pct
+    ladder_done: frozenset = frozenset()
+    initial_quantity: Decimal | None = None  # size when the position was opened
 
 
 class RiskManager:
@@ -101,6 +110,23 @@ class RiskManager:
                 size_pct=Decimal("1"),
                 override=True,
             )
+        if ctx.trailing_stop_pct and ctx.extreme_price and ctx.extreme_price > 0:
+            if short:
+                retrace = (ctx.mark_price - ctx.extreme_price) / ctx.extreme_price * 100
+            else:
+                retrace = (ctx.extreme_price - ctx.mark_price) / ctx.extreme_price * 100
+            if retrace >= abs(ctx.trailing_stop_pct):
+                return RiskDecision(
+                    allowed=True, intent=exit_intent, size_pct=Decimal("1"), override=True,
+                    reason=(f"Trailing stop: {retrace:.2f}% back from the "
+                            f"{'low' if short else 'high'} of {ctx.extreme_price:.8g} "
+                            f"(trail {abs(ctx.trailing_stop_pct)}%), P&L {pnl_pct:.2f}%"),
+                )
+        if ctx.breakeven_armed and pnl_pct <= 0:
+            return RiskDecision(
+                allowed=True, intent=exit_intent, size_pct=Decimal("1"), override=True,
+                reason=f"Break-even stop: price back to entry ({pnl_pct:.2f}%)",
+            )
         if ctx.take_profit_pct is not None and pnl_pct >= abs(ctx.take_profit_pct):
             return RiskDecision(
                 allowed=True,
@@ -108,6 +134,17 @@ class RiskManager:
                 reason=f"Take-profit triggered at {pnl_pct:.4f}% (limit {abs(ctx.take_profit_pct)}%)",
                 size_pct=Decimal("1"),
                 override=True,
+            )
+        for step, (at_pct, sell_pct) in enumerate(ctx.tp_ladder):
+            if step in ctx.ladder_done or pnl_pct < at_pct:
+                continue
+            initial = ctx.initial_quantity or abs(ctx.position_quantity)
+            fraction = min(Decimal("1"), initial * sell_pct / 100 / abs(ctx.position_quantity))
+            return RiskDecision(
+                allowed=True, intent=exit_intent, size_pct=Decimal("1"), override=True,
+                exit_fraction=fraction, ladder_step=step,
+                reason=(f"Take-profit step {step + 1}: +{pnl_pct:.2f}% reached {at_pct}%, "
+                        f"selling {sell_pct}% of the position"),
             )
         if (
             ctx.max_hold_seconds

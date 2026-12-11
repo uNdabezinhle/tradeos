@@ -14,6 +14,7 @@ from notifications.services import notify
 from wallet.models import Deposit, Withdrawal
 
 RISK_PREFIXES = ("Stop-loss", "Take-profit", "Liquidation guard", "Time exit",
+                 "Trailing stop", "Break-even stop",
                  "Exchange stop", "Account risk guard")
 
 

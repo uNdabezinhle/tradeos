@@ -119,6 +119,9 @@ class BotSerializer(serializers.ModelSerializer):
             "graduated_at",
             "demoted_at",
             "demotion_reason",
+            "trailing_stop_pct",
+            "breakeven_trigger_pct",
+            "take_profit_ladder",
             "equity",
             "grid",
             "position_quantity",
@@ -244,6 +247,7 @@ class BotSerializer(serializers.ModelSerializer):
         self._validate_two_way(attrs, strategy_key)
         self._validate_scalping(attrs)
         self._validate_grid(attrs, strategy_key)
+        self._validate_exits(attrs)
 
         # Tier limits
         user = self.context["request"].user
@@ -256,6 +260,22 @@ class BotSerializer(serializers.ModelSerializer):
             except TierLimitError as exc:
                 raise serializers.ValidationError({"detail": [str(exc)]}) from exc
         return attrs
+
+    def _validate_exits(self, attrs):
+        from bots.exits import clean_ladder
+
+        errors = {}
+        if "take_profit_ladder" in attrs:
+            try:
+                attrs["take_profit_ladder"] = clean_ladder(attrs["take_profit_ladder"])
+            except ValueError as exc:
+                errors["take_profit_ladder"] = [str(exc)]
+        for name, hi in (("trailing_stop_pct", 50), ("breakeven_trigger_pct", 100)):
+            v = attrs.get(name)
+            if v is not None and not (Decimal("0.1") <= v <= hi):
+                errors[name] = [f"Between 0.1 and {hi}."]
+        if errors:
+            raise serializers.ValidationError(errors)
 
     def _validate_grid(self, attrs, strategy_key):
         """Grid lines must be further apart than a round trip costs."""
@@ -383,6 +403,7 @@ class BotSerializer(serializers.ModelSerializer):
             frozen = {"strategy_key", "strategy_params", "interval", "symbol", "venue",
                       "stop_loss_pct", "take_profit_pct", "max_position_pct", "max_drawdown_pct",
                       "max_hold_minutes", "allow_short", "leverage", "allocation",
+                      "trailing_stop_pct", "breakeven_trigger_pct", "take_profit_ladder",
                       "execution_mode"}
             if any(f in validated_data and validated_data[f] != getattr(instance, f)
                    for f in frozen):
@@ -392,6 +413,7 @@ class BotSerializer(serializers.ModelSerializer):
             locked = {"strategy_key", "strategy_params", "interval", "symbol", "venue",
                       "stop_loss_pct", "take_profit_pct", "max_position_pct", "max_drawdown_pct",
                       "max_hold_minutes", "allow_short", "leverage", "allocation",
+                      "trailing_stop_pct", "breakeven_trigger_pct", "take_profit_ladder",
                       "execution_mode"}
             changed = [f for f in locked if f in validated_data
                        and validated_data[f] != getattr(instance, f)]

@@ -610,6 +610,15 @@ def backtest_start(request):
             {"detail": "Invalid numeric field."},
             status=status.HTTP_400_BAD_REQUEST,
         )
+    try:
+        from bots.exits import clean_ladder
+
+        clean_ladder(data.get("take_profit_ladder"))
+        for f in ("trailing_stop_pct", "breakeven_trigger_pct"):
+            if data.get(f) not in (None, "") and Decimal(str(data[f])) <= 0:
+                raise ValueError(f"{f} must be positive.")
+    except (ValueError, InvalidOperation) as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     payload = {
         "strategy_key": strategy_key,
@@ -627,6 +636,9 @@ def backtest_start(request):
         "take_profit_pct": str(take_profit_pct) if take_profit_pct is not None else None,
         "use_synthetic": bool(data.get("use_synthetic", True)),
         "bars": int(data.get("bars", 500)),
+        "trailing_stop_pct": data.get("trailing_stop_pct"),
+        "breakeven_trigger_pct": data.get("breakeven_trigger_pct"),
+        "take_profit_ladder": data.get("take_profit_ladder"),
         "from": data.get("from"),
         "to": data.get("to"),
     }
@@ -1042,6 +1054,9 @@ def backtest_optimize(request):
         "max_position_pct": str(data.get("max_position_pct", "25")),
         "stop_loss_pct": data.get("stop_loss_pct", "5"),
         "take_profit_pct": data.get("take_profit_pct"),
+        "trailing_stop_pct": data.get("trailing_stop_pct"),
+        "breakeven_trigger_pct": data.get("breakeven_trigger_pct"),
+        "take_profit_ladder": data.get("take_profit_ladder"),
         "folds": int(data.get("folds", 4)),
     }
     from bots.optimizer import OptimizeError

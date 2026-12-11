@@ -69,6 +69,10 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
   bool allowShort = false;
   String leverage = '1';
   String maxHold = '';
+  String trailing = '';
+  String breakeven = '';
+  // Take-profit ladder rows: [at %, sell %]
+  List<List<String>> ladder = [];
   String? presetKey;
   String allocAmount = '1000';
   bool busy = false;
@@ -148,6 +152,14 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
         'allow_short': allowShort && _shortVenues.contains(venue),
         'leverage': _leverageVenues.contains(venue) ? leverage : '1',
         if (maxHold.trim().isNotEmpty) 'max_hold_minutes': int.tryParse(maxHold.trim()),
+        if (trailing.trim().isNotEmpty) 'trailing_stop_pct': trailing.trim(),
+        if (breakeven.trim().isNotEmpty) 'breakeven_trigger_pct': breakeven.trim(),
+        if (ladder.any((r) => r[0].trim().isNotEmpty && r[1].trim().isNotEmpty))
+          'take_profit_ladder': [
+            for (final r in ladder)
+              if (r[0].trim().isNotEmpty && r[1].trim().isNotEmpty)
+                {'at_pct': r[0].trim(), 'sell_pct': r[1].trim()},
+          ],
       };
       if (mode == 'live') body['acknowledge_live_risk'] = true;
       final bot = await portfolio.createBot(body);
@@ -446,6 +458,73 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               keyboardType: TextInputType.number,
               controller: TextEditingController(text: maxHold),
               onChanged: (v) => maxHold = v,
+            ),
+            const SizedBox(height: 12),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Smarter exits (optional)', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Trailing stop, break-even stop, take profit in steps',
+                  style: TextStyle(fontSize: 12, color: TradeosColors.textMuted)),
+              children: [
+                TextField(
+                  decoration: const InputDecoration(
+                    labelText: 'Trailing stop %',
+                    helperText: 'Closes when price falls this far from its best level since entry.',
+                  ),
+                  keyboardType: TextInputType.number,
+                  controller: TextEditingController(text: trailing),
+                  onChanged: (v) => trailing = v,
+                ),
+                TextField(
+                  decoration: const InputDecoration(
+                    labelText: 'Move stop to entry after +% profit',
+                    helperText: 'Once reached, a return to the entry price closes the trade.',
+                  ),
+                  keyboardType: TextInputType.number,
+                  controller: TextEditingController(text: breakeven),
+                  onChanged: (v) => breakeven = v,
+                ),
+                const SizedBox(height: 8),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Take profit in steps (% of the opening size)', style: TextStyle(fontSize: 13)),
+                ),
+                for (var i = 0; i < ladder.length; i++)
+                  Row(children: [
+                    Expanded(
+                      child: TextFormField(
+                        key: ValueKey('ladder-at-$i-${ladder.length}'),
+                        initialValue: ladder[i][0],
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'At +%', isDense: true),
+                        onChanged: (v) => ladder[i][0] = v,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextFormField(
+                        key: ValueKey('ladder-sell-$i-${ladder.length}'),
+                        initialValue: ladder[i][1],
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'Sell %', isDense: true),
+                        onChanged: (v) => ladder[i][1] = v,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () => setState(() => ladder.removeAt(i)),
+                    ),
+                  ]),
+                if (ladder.length < 5)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => ladder.add(['', ''])),
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('Add step'),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 12),
             TextField(

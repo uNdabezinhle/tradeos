@@ -104,6 +104,9 @@ def run_backtest(
     leverage: Decimal = Decimal("1"),
     funding_rate_8h: Decimal = Decimal("0"),
     max_hold_seconds: int | None = None,
+    trailing_stop_pct: Decimal | None = None,
+    breakeven_trigger_pct: Decimal | None = None,
+    take_profit_ladder: list[dict[str, Any]] | None = None,
 ) -> BacktestResult:
     """Simulate ``candles``. Bars before ``trade_start`` are history only: the
     strategy sees them (indicator warm-up) but nothing trades or is measured.
@@ -144,6 +147,14 @@ def run_backtest(
     short_entries = 0
     opened_ts: int | None = None
     time_exits = 0
+    from bots.exits import clean_ladder
+
+    ladder = tuple((Decimal(x["at_pct"]), Decimal(x["sell_pct"]))
+                   for x in clean_ladder(take_profit_ladder or []))
+    extreme: Decimal | None = None
+    be_armed = False
+    ladder_done: set[int] = set()
+    initial_qty: Decimal | None = None
 
     strat_all = _to_strategy_candles(candles)
 
@@ -165,6 +176,12 @@ def run_backtest(
 
         equity = equity_at(mark)
         peak = max(peak, equity)
+        if qty != 0 and avg_entry > 0:
+            extreme = max(extreme or avg_entry, mark) if qty > 0 else \
+                min(extreme or avg_entry, mark)
+            move = (mark - avg_entry) / avg_entry * 100
+            if breakeven_trigger_pct and (move if qty > 0 else -move) >= breakeven_trigger_pct:
+                be_armed = True
 
         ctx = RiskContext(
             allocation=allocation,
@@ -181,6 +198,12 @@ def run_backtest(
             leverage=leverage,
             held_seconds=(c.ts - opened_ts) if qty != 0 and opened_ts is not None else None,
             max_hold_seconds=max_hold_seconds,
+            trailing_stop_pct=trailing_stop_pct,
+            extreme_price=extreme if qty != 0 else None,
+            breakeven_armed=be_armed,
+            tp_ladder=ladder,
+            ladder_done=frozenset(ladder_done),
+            initial_quantity=initial_qty,
         )
         signal: Signal = strategy.evaluate(window, params)
         short_signal = (
@@ -208,6 +231,10 @@ def run_backtest(
                 signed = -order_qty if short else order_qty
                 if qty == 0:
                     opened_ts = c.ts
+                    extreme, be_armed, ladder_done, initial_qty = (
+                        fill_price, False, set(), order_qty)
+                else:
+                    initial_qty = (initial_qty or abs(qty)) + order_qty
                 new_qty = qty + signed
                 avg_entry = (avg_entry * abs(qty) + fill_price * order_qty) / abs(new_qty)
                 qty = new_qty
@@ -226,6 +253,8 @@ def run_backtest(
                 break
             short = qty < 0
             close_qty = abs(qty)
+            if decision.exit_fraction < 1:
+                close_qty = (close_qty * decision.exit_fraction).quantize(Decimal("0.00000001"))
             side = "buy" if short else "sell"
             fill_price, fee = _paper_fill(side, quote, close_qty, fee_rate)
             direction = Decimal("-1") if short else Decimal("1")
@@ -239,9 +268,15 @@ def run_backtest(
             fees_paid += fee
             if decision.reason.startswith("Time exit"):
                 time_exits += 1
-            qty = Decimal("0")
-            avg_entry = Decimal("0")
-            opened_ts = None
+            if close_qty < abs(qty):
+                qty = qty + close_qty if short else qty - close_qty
+                if decision.ladder_step is not None:
+                    ladder_done.add(decision.ladder_step)
+            else:
+                qty = Decimal("0")
+                avg_entry = Decimal("0")
+                opened_ts = None
+                extreme, be_armed, ladder_done, initial_qty = None, False, set(), None
             trade_rows.append(BacktestTrade(
                 side=side, quantity=close_qty, price=fill_price, fee=fee,
                 reason=decision.reason, ts=c.ts, equity_after=equity_at(mark),

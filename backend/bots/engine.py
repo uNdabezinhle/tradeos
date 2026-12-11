@@ -21,6 +21,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from bots.exits import mark_ladder_step, update_and_fields
 from bots.models import Bot, EquitySnapshot, Position, RiskRejection, Trade
 from bots.risk import (
     ENTRY_INTENTS,
@@ -89,6 +90,20 @@ def _hold_fields(bot: Bot, pos: Position) -> dict[str, int | None]:
 FAST_RISK_INTERVALS = {"1m", "5m"}
 
 
+def _exit_quantity(pos: Position, decision) -> Decimal:
+    """Whole position, or the ladder step's share of it."""
+    qty = abs(pos.quantity)
+    frac = getattr(decision, "exit_fraction", Decimal("1"))
+    if frac >= 1:
+        return qty
+    return (qty * frac).quantize(Decimal("0.00000001"), rounding=ROUND_DOWN)
+
+
+def _step_tag(decision) -> str:
+    step = getattr(decision, "ladder_step", None)
+    return f"-tp{step}" if step is not None else ""
+
+
 def run_risk_check_sync(bot_id) -> dict[str, Any]:
     """Between-candle protection for scalping bots: check only the forced exits
     (stop-loss, take-profit, liquidation guard, max hold) on the live price and
@@ -116,6 +131,7 @@ def run_risk_check_sync(bot_id) -> dict[str, Any]:
         max_position_pct=bot.max_position_pct, stop_loss_pct=bot.stop_loss_pct,
         take_profit_pct=bot.take_profit_pct, max_drawdown_pct=bot.max_drawdown_pct,
         leverage=bot.leverage or Decimal("1"), **_hold_fields(bot, pos),
+        **update_and_fields(bot, pos, mark),
     )
     decision = risk_manager.forced_exit(ctx)
     if decision is None:
@@ -125,11 +141,11 @@ def run_risk_check_sync(bot_id) -> dict[str, Any]:
     if getattr(adapter, "supports_reduce_only", False):
         extra["reduce_only"] = True
     bucket = int(timezone.now().timestamp()) // 10
-    coid = client_order_id(bot.id, f"{decision.intent.value}-risk", bucket)
+    coid = client_order_id(bot.id, f"{decision.intent.value}-risk{_step_tag(decision)}", bucket)
     try:
         order = _await(adapter, adapter.place_order(
-            symbol=bot.symbol, side=ORDER_SIDE[decision.intent], quantity=abs(pos.quantity),
-            client_order_id=coid, **extra,
+            symbol=bot.symbol, side=ORDER_SIDE[decision.intent],
+            quantity=_exit_quantity(pos, decision), client_order_id=coid, **extra,
         ))
     except BrokerError as exc:
         bot.last_error = str(exc)[:2000]
@@ -137,6 +153,7 @@ def run_risk_check_sync(bot_id) -> dict[str, Any]:
         return {"ok": False, "error": str(exc)}
     _apply_fill(bot, pos, order, decision.reason)
     pos = _position_for(bot)
+    mark_ladder_step(pos, decision.ladder_step)
     equity = _equity(bot, pos, mark)
     _snapshot(bot, equity, mark)
     bot.peak_equity = max(peak, equity)
@@ -300,8 +317,13 @@ def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
         old = pos.quantity
         if old == 0 or (old > 0) == (signed > 0):
             # Opening or adding (long buy / short sell): blend the entry price.
+            from bots.exits import grow_on_add, reset_on_open
+
             if old == 0:
                 pos.opened_at = timezone.now()
+                reset_on_open(pos, order.price, order.quantity)
+            else:
+                grow_on_add(pos, order.quantity)
             new_qty = old + signed
             pos.average_entry = (
                 pos.average_entry * abs(old) + order.price * order.quantity
@@ -318,12 +340,17 @@ def _apply_fill(bot: Bot, pos: Position, order, reason: str) -> None:
             remainder = order.quantity - closed
             pos.quantity = old + (closed if old < 0 else -closed)
             if remainder > 0:  # crossed through flat: the rest opens the other side
+                from bots.exits import reset_on_open
+
                 pos.quantity = remainder if signed > 0 else -remainder
                 pos.average_entry = order.price
                 pos.opened_at = timezone.now()
+                reset_on_open(pos, order.price, remainder)
             elif pos.quantity == 0:
                 pos.average_entry = Decimal("0")
                 pos.opened_at = None
+                pos.extreme_price = None
+                pos.exit_state = {}
         pos.save()
 
     if bot.source_listing_id:
@@ -495,6 +522,7 @@ def run_signal_sync(signal_id) -> dict[str, Any]:
             max_position_pct=bot.max_position_pct, stop_loss_pct=bot.stop_loss_pct,
             take_profit_pct=bot.take_profit_pct, max_drawdown_pct=bot.max_drawdown_pct,
             leverage=bot.leverage or Decimal("1"), **_hold_fields(bot, pos),
+            **update_and_fields(bot, pos, mark),
         )
         decision = risk_manager.check_entry(ctx, Signal(intent, confidence, reason))
         if not decision.allowed:
@@ -651,6 +679,7 @@ def _run_tick(bot_id) -> dict[str, Any]:
         max_drawdown_pct=bot.max_drawdown_pct,
         leverage=bot.leverage or Decimal("1"),
         **_hold_fields(bot, pos),
+        **update_and_fields(bot, pos, mark),
     )
 
     strategy = get_strategy(bot.strategy_key)
@@ -711,11 +740,12 @@ def _run_tick(bot_id) -> dict[str, Any]:
                 break
             quantity = notional / mark
         else:
-            quantity = abs(pos.quantity)
+            quantity = _exit_quantity(pos, decision)
         if quantity <= 0:
             break
 
-        coid = client_order_id(bot.id, decision.intent.value, candle_ts)
+        coid = client_order_id(bot.id, f"{decision.intent.value}{_step_tag(decision)}",
+                               candle_ts)
         try:
             extra = {}
             if getattr(adapter, "supports_reduce_only", False):
@@ -738,6 +768,7 @@ def _run_tick(bot_id) -> dict[str, Any]:
 
         _apply_fill(bot, pos, order, decision.reason)
         pos = _position_for(bot)
+        mark_ladder_step(pos, decision.ladder_step)
         fills.append({
             "client_order_id": order.client_order_id,
             "price": str(order.price),
