@@ -61,3 +61,20 @@ def test_backtest_api(settings):
     assert "disclaimer" in resp.data
     assert "Not indicative" in resp.data["disclaimer"]
     assert "metrics" in resp.data
+
+
+def test_sharpe_annualised_by_bar_size():
+    from decimal import Decimal as _D
+
+    from bots.backtest import generate_synthetic_candles, periods_per_year, run_backtest
+
+    hourly = generate_synthetic_candles(400, step_seconds=3600)
+    from dataclasses import replace
+    daily = [replace(c, ts=i * 86400) for i, c in enumerate(hourly)]  # same prices, daily bars
+    assert periods_per_year(hourly) == 8760 and periods_per_year(daily) == 365
+    kw = {"strategy_key": "sma_crossover", "strategy_params": {"fast_period": 5,
+          "slow_period": 20}, "symbol": "BTC/USDT", "allocation": _D("10000")}
+    sh = _D(run_backtest(candles=hourly, **kw).metrics["sharpe"])
+    sd = _D(run_backtest(candles=daily, **kw).metrics["sharpe"])
+    # Same bar-by-bar returns, different bar size: ratio is sqrt(24).
+    assert sd != 0 and abs(float(sh / sd) - 24 ** 0.5) < 0.01

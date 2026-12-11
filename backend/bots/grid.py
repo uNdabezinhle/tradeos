@@ -171,7 +171,7 @@ def simulate(*, params: dict[str, Any], candles, allocation: Decimal,
              take_profit_pct: Decimal | None, max_drawdown_pct: Decimal,
              fee_rate: Decimal, trade_start: int):
     """Backtest the grid with the same step() the engine uses (fills at close)."""
-    from bots.backtest import DISCLAIMER, BacktestResult
+    from bots.backtest import DISCLAIMER, BacktestResult, periods_per_year
 
     budget = allocation * max_position_pct / 100
     state: dict[str, Any] = {}
@@ -254,7 +254,7 @@ def simulate(*, params: dict[str, Any], candles, allocation: Decimal,
         mean = sum(returns) / len(returns)
         var = sum((r - mean) ** 2 for r in returns) / (len(returns) - 1)
         if var > 0:
-            sharpe = Decimal(str(round(mean / math.sqrt(var) * math.sqrt(24 * 365), 4)))
+            sharpe = Decimal(str(round(mean / math.sqrt(var) * math.sqrt(periods_per_year(candles)), 4)))
     return BacktestResult(
         mode="SIMULATED", disclaimer=DISCLAIMER,
         metrics={

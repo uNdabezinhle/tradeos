@@ -48,6 +48,15 @@ class BacktestResult:
     trades: list[dict[str, Any]] = field(default_factory=list)
 
 
+def periods_per_year(candles) -> float:
+    """Bars per year from the candles' own spacing (median gap), so Sharpe is
+    annualised correctly for 1m … 1d bars. Markets are treated as 24/7."""
+    gaps = sorted(b.ts - a.ts for a, b in zip(candles, candles[1:], strict=False)
+                  if b.ts > a.ts)
+    step = gaps[len(gaps) // 2] if gaps else 3600
+    return 365 * 86400 / step
+
+
 def _to_strategy_candles(candles: list[Candle]) -> list[StrategyCandle]:
     return [
         StrategyCandle(c.open, c.high, c.low, c.close, c.volume, c.ts) for c in candles
@@ -279,7 +288,7 @@ def run_backtest(
         var = sum((r - mean_r) ** 2 for r in returns) / (len(returns) - 1)
         std = math.sqrt(var) if var > 0 else 0.0
         if std > 0:
-            sharpe = Decimal(str(round((mean_r / std) * math.sqrt(24 * 365), 4)))
+            sharpe = Decimal(str(round((mean_r / std) * math.sqrt(periods_per_year(candles)), 4)))
 
     closed = wins + losses
     win_rate = (
