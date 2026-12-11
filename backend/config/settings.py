@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     "notifications",
     "tax",
     "competitions",
+    "markets",
 ]
 
 MIDDLEWARE = [
@@ -393,3 +394,6 @@ PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "")
 TRADINGVIEW_ENFORCE_IPS = os.environ.get("TRADINGVIEW_ENFORCE_IPS", "False").lower() in (
     "1", "true",
 )
+
+# Luno vs Binance premium: assumed fees + withdrawal costs for a round trip, in %.
+PREMIUM_ROUND_TRIP_COST_PCT = os.environ.get("PREMIUM_ROUND_TRIP_COST_PCT", "1.0")

@@ -38,6 +38,14 @@ app.conf.beat_schedule = {
         "task": "competitions.tasks.advance_competitions",
         "schedule": 120.0,
     },
+    "sample-zar-premium": {
+        "task": "markets.tasks.sample_premium",
+        "schedule": 300.0,
+    },
+    "prune-zar-premium": {
+        "task": "markets.tasks.prune_premium",
+        "schedule": 86400.0,
+    },
     "reconcile-live-bots": {
         "task": "bots.tasks.reconcile_all_live",
         "schedule": 300.0,

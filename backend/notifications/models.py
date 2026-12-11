@@ -16,6 +16,7 @@ class Kind(models.TextChoices):
     RISK_GUARD = "risk_guard", "Account risk limit hit"
     PAYOUT = "payout", "Commission paid or owed"
     WALLET = "wallet", "Deposits and withdrawals"
+    MARKET = "market", "Price-gap and market alerts"
     SYSTEM = "system", "System"
 
 
@@ -23,10 +24,10 @@ class Kind(models.TextChoices):
 DEFAULT_EVENTS = {
     "email": {Kind.FILL: False, Kind.RISK_EXIT: True, Kind.BOT_ERROR: True,
               Kind.DEMOTION: True, Kind.RISK_GUARD: True, Kind.PAYOUT: True,
-              Kind.WALLET: True, Kind.SYSTEM: True},
+              Kind.WALLET: True, Kind.SYSTEM: True, Kind.MARKET: True},
     "telegram": {Kind.FILL: True, Kind.RISK_EXIT: True, Kind.BOT_ERROR: True,
                  Kind.DEMOTION: True, Kind.RISK_GUARD: True, Kind.PAYOUT: True,
-                 Kind.WALLET: True, Kind.SYSTEM: True},
+                 Kind.WALLET: True, Kind.SYSTEM: True, Kind.MARKET: True},
 }
 
 

@@ -12,6 +12,7 @@ import '../widgets/pnl_text.dart';
 import 'alerts_screen.dart';
 import 'bot_compare_screen.dart';
 import 'bot_detail_screen.dart';
+import 'premium_screen.dart';
 
 class PortfolioScreen extends StatelessWidget {
   const PortfolioScreen({super.key});
@@ -34,6 +35,13 @@ class PortfolioScreen extends StatelessWidget {
               label: Text('${portfolio.unreadAlerts > 99 ? '99+' : portfolio.unreadAlerts}'),
               child: const Icon(Icons.notifications_outlined),
             ),
+          ),
+          IconButton(
+            tooltip: 'Luno vs Binance price gap',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const PremiumScreen()),
+            ),
+            icon: const Icon(Icons.compare_arrows),
           ),
           IconButton(
             tooltip: 'Compare bots',
