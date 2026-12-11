@@ -62,6 +62,10 @@ class FeedConsumer(AsyncJsonWebsocketConsumer):
             self._unsubscribe(str(content.get("bot_id") or ""))
 
     # ------------------------------------------------------------------ group events
+    async def notification_new(self, event):
+        frame = {k: v for k, v in event.items() if k != "type"}
+        await self.send_json({"type": "notification", **frame})
+
     async def bot_tick(self, event):
         frame = {k: v for k, v in event.items() if k != "type"}
         await self.send_json({"type": "bot.tick", **frame})

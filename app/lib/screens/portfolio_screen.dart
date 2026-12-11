@@ -9,6 +9,7 @@ import '../widgets/mode_badge.dart';
 import '../widgets/onboarding_banner.dart';
 import '../widgets/partner_checklist.dart';
 import '../widgets/pnl_text.dart';
+import 'alerts_screen.dart';
 import 'bot_compare_screen.dart';
 import 'bot_detail_screen.dart';
 
@@ -23,6 +24,17 @@ class PortfolioScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('Portfolio'),
         actions: [
+          IconButton(
+            tooltip: 'Alerts',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AlertsScreen()),
+            ),
+            icon: Badge(
+              isLabelVisible: portfolio.unreadAlerts > 0,
+              label: Text('${portfolio.unreadAlerts > 99 ? '99+' : portfolio.unreadAlerts}'),
+              child: const Icon(Icons.notifications_outlined),
+            ),
+          ),
           IconButton(
             tooltip: 'Compare bots',
             onPressed: () => Navigator.of(context).push(

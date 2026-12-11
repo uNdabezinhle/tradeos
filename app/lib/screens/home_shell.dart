@@ -5,6 +5,7 @@ import '../services/auth_state.dart';
 import '../services/feed_socket.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import 'alerts_screen.dart';
 import 'backtest_screen.dart';
 import 'create_bot_wizard.dart';
 import 'marketplace_screen.dart';
@@ -28,12 +29,25 @@ class _HomeShellState extends State<HomeShell> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final portfolio = context.read<PortfolioState>();
+      final messenger = ScaffoldMessenger.of(context);
+      final navigator = Navigator.of(context);
       await portfolio.refresh();
+      portfolio.refreshUnread();
+      if (!mounted) return;
       final auth = context.read<AuthState>();
       _feed = FeedSocket(auth.api);
       _feed!.events.listen((event) {
         if (event['type'] == 'bot.tick') {
           portfolio.refresh();
+        } else if (event['type'] == 'notification') {
+          portfolio.refreshUnread();
+          messenger.showSnackBar(SnackBar(
+            content: Text('${event['title']}'),
+            action: SnackBarAction(
+              label: 'View',
+              onPressed: () => navigator.push(MaterialPageRoute(builder: (_) => const AlertsScreen())),
+            ),
+          ));
         }
       });
       _feed!.connect();

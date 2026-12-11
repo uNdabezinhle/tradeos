@@ -14,6 +14,7 @@ class PortfolioState extends ChangeNotifier {
   List<Map<String, dynamic>> strategies = [];
   bool loading = false;
   String? error;
+  int unreadAlerts = 0;
 
   Future<void> refresh() async {
     if (!auth.isAuthenticated) return;
@@ -178,6 +179,42 @@ class PortfolioState extends ChangeNotifier {
   /// Creator forgives an unpaid commission.
   Future<void> waiveCommission(String chargeId) async =>
       api.post('/api/v1/marketplace/charges/$chargeId/waive/');
+
+  // ------------------------------------------------------------ alerts
+  Future<Map<String, dynamic>> alerts({bool unreadOnly = false}) async {
+    final raw = Map<String, dynamic>.from(
+        await api.get('/api/v1/notifications/${unreadOnly ? '?unread=1' : ''}') as Map);
+    unreadAlerts = (raw['unread'] as num?)?.toInt() ?? 0;
+    notifyListeners();
+    return raw;
+  }
+
+  Future<void> refreshUnread() async {
+    try {
+      await alerts(unreadOnly: true);
+    } catch (_) {}
+  }
+
+  Future<void> markAlertsRead([List<String>? ids]) async {
+    await api.post('/api/v1/notifications/read/', body: {if (ids != null) 'ids': ids});
+    await refreshUnread();
+  }
+
+  Future<Map<String, dynamic>> alertPrefs() async =>
+      Map<String, dynamic>.from(await api.get('/api/v1/notifications/preferences/') as Map);
+
+  Future<Map<String, dynamic>> updateAlertPrefs(Map<String, dynamic> body) async =>
+      Map<String, dynamic>.from(await api.patch('/api/v1/notifications/preferences/', body: body) as Map);
+
+  Future<Map<String, dynamic>> linkTelegram() async =>
+      Map<String, dynamic>.from(await api.post('/api/v1/notifications/telegram/link/') as Map);
+
+  Future<void> unlinkTelegram() async => api.post('/api/v1/notifications/telegram/unlink/');
+
+  Future<void> sendTestAlert() async {
+    await api.post('/api/v1/notifications/test/');
+    await refreshUnread();
+  }
 
   // ------------------------------------------------------------ wallet funding
   Future<Map<String, dynamic>> fundingOverview() async =>

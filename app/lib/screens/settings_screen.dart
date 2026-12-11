@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../services/auth_state.dart';
 import '../theme/tokens.dart';
 import 'account_screen.dart';
+import 'alerts_screen.dart';
 import 'seats_screen.dart';
 import 'subscription_screen.dart';
 
@@ -151,6 +152,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 'Country ${user['country'] ?? '—'}'
                 '${auth.isKeycloakSession ? ' · TRADΞOS ID' : ' · TOTP ${totpOn ? 'on' : 'off'}'}',
                 style: const TextStyle(color: TradeosColors.textMuted),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.notifications_outlined),
+              title: const Text('Alerts'),
+              subtitle: const Text(
+                'Email and Telegram for fills, stop-losses, errors, payouts',
+                style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AlertSettingsScreen()),
               ),
             ),
           ),
