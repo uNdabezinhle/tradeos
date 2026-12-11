@@ -353,6 +353,15 @@ def run_tick_sync(bot_id) -> dict[str, Any]:
         probation = None
     if probation:
         result = {**result, "probation": probation}
+    try:
+        from bots.guard import check_after_tick
+
+        tripped = check_after_tick(bot_id, force=bool(result.get("fills") or result.get("fill")))
+    except Exception as exc:
+        logger.warning("Account risk guard check failed for %s: %s", bot_id, exc)
+        tripped = None
+    if tripped:
+        result = {**result, "risk_guard": tripped}
     return result
 
 
@@ -459,6 +468,13 @@ def _run_tick(bot_id) -> dict[str, Any]:
             break
         if decision.intent in ENTRY_INTENTS:
             notional = bot.allocation * decision.size_pct
+            from bots.guard import entry_block_reason
+
+            blocked = entry_block_reason(bot, notional)
+            if blocked:
+                RiskRejection.objects.create(bot=bot, reason=blocked[:255], detail=result)
+                result["guard"] = blocked
+                break
             if mark <= 0 or notional <= 0:
                 RiskRejection.objects.create(
                     bot=bot, reason="Zero size after risk sizing", detail=result
@@ -591,7 +607,8 @@ def _publish_tick(bot: Bot, result: dict[str, Any]) -> None:
         logger.debug("WS publish skipped", exc_info=True)
 
 
-def liquidate_bot_sync(bot_id) -> dict[str, Any]:
+def liquidate_bot_sync(bot_id, reason: str = "Manual liquidation — full exit at market",
+                       ) -> dict[str, Any]:
     """Close the entire position at market and stop the bot (FR-027)."""
     try:
         bot = Bot.objects.get(id=bot_id)
@@ -639,9 +656,7 @@ def liquidate_bot_sync(bot_id) -> dict[str, Any]:
                         client_order_id=coid,
                     )
                 )
-                _apply_fill(
-                    bot, pos, order, "Manual liquidation — full exit at market"
-                )
+                _apply_fill(bot, pos, order, reason)
                 pos = _position_for(bot)
                 if pos.quantity != 0 and (
                     spec is None or abs(pos.quantity) < spec.min_quantity

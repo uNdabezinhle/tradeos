@@ -5,7 +5,7 @@ from __future__ import annotations
 from django.conf import settings
 from django.db import connection
 from django.utils import timezone
-from rest_framework import permissions, status
+from rest_framework import permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -52,23 +52,42 @@ class DemoStatusView(APIView):
 
 
 class KillSwitchView(APIView):
-    """Authenticated kill switch — stop the caller's running bots (or staff: all)."""
+    """Stop the caller's bots and lock entries/starts until they release it.
+
+    Staff may pass {"global": true} to stop every bot on the server and pause
+    beat dispatch; a regular user's kill switch never affects anyone else.
+    """
 
     permission_classes = [permissions.IsAuthenticated]
 
     def post(self, request):
         live_only = bool(request.data.get("live_only", False))
+        flatten = bool(request.data.get("flatten", False))
         global_switch = bool(request.data.get("global", False)) and request.user.is_staff
 
-        qs = Bot.objects.filter(status=Bot.Status.RUNNING)
         if not global_switch:
-            qs = qs.filter(owner=request.user)
+            from bots.guard import engage_kill_switch
+
+            out = engage_kill_switch(request.user, flatten=flatten, live_only=live_only)
+            ControlAuditLog.objects.create(
+                user=request.user, action="kill_switch",
+                detail={"stopped": out["stopped"], "flattened": len(out["flattened"]),
+                        "live_only": live_only, "global": False},
+            )
+            return Response({
+                "stopped": out["stopped"],
+                "flattened": len(out["flattened"]),
+                "beat_paused": False,
+                "detail": "Kill switch on: your bots are stopped and can't start or enter "
+                          "trades until you release it (Settings → Risk guard).",
+            })
+
+        qs = Bot.objects.filter(status=Bot.Status.RUNNING)
         if live_only:
             qs = qs.filter(execution_mode=Bot.ExecutionMode.LIVE)
-
         ids = list(qs.values_list("id", flat=True))
         updated = qs.update(status=Bot.Status.STOPPED)
-        pause_beat = request.data.get("pause_beat", True)
+        pause_beat = bool(request.data.get("pause_beat", True))
         if pause_beat:
             from django.core.cache import cache
 
@@ -76,45 +95,28 @@ class KillSwitchView(APIView):
         ControlAuditLog.objects.create(
             user=request.user,
             action="kill_switch",
-            detail={
-                "stopped": updated,
-                "live_only": live_only,
-                "global": global_switch,
-                "pause_beat": pause_beat,
-                "bot_ids": [str(i) for i in ids[:100]],
-            },
+            detail={"stopped": updated, "live_only": live_only, "global": True,
+                    "pause_beat": pause_beat, "bot_ids": [str(i) for i in ids[:100]]},
         )
-        return Response(
-            {
-                "stopped": updated,
-                "beat_paused": bool(pause_beat),
-                "detail": (
-                    "Kill switch engaged. Beat dispatch paused until "
-                    "python manage.py pause_beat --resume (or resume API)."
-                ),
-            }
-        )
+        return Response({
+            "stopped": updated,
+            "beat_paused": pause_beat,
+            "detail": "Global kill switch engaged. Beat dispatch paused until "
+                      "python manage.py pause_beat --resume (or the resume API).",
+        })
 
 
 class ResumeBeatView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    """Staff only: resume global beat dispatch after a global kill switch."""
+
+    permission_classes = [permissions.IsAdminUser]
 
     def post(self, request):
-        if not request.user.is_staff and not request.data.get("self_only"):
-            # Any user may resume only their own ops context; staff resumes global
-            pass
         from django.core.cache import cache
 
-        if request.user.is_staff or request.data.get("force"):
-            cache.delete("global_beat_paused")
-            ControlAuditLog.objects.create(
-                user=request.user, action="beat.resume", detail={}
-            )
-            return Response({"beat_paused": False})
-        return Response(
-            {"detail": "Staff required to resume global beat."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
+        cache.delete("global_beat_paused")
+        ControlAuditLog.objects.create(user=request.user, action="beat.resume", detail={})
+        return Response({"beat_paused": False})
 
 
 class MetricsView(APIView):

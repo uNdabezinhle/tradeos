@@ -6,6 +6,7 @@ import '../services/auth_state.dart';
 import '../theme/tokens.dart';
 import 'account_screen.dart';
 import 'alerts_screen.dart';
+import 'risk_guard_screen.dart';
 import 'seats_screen.dart';
 import 'subscription_screen.dart';
 
@@ -167,6 +168,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const AlertSettingsScreen()),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.shield_outlined),
+              title: const Text('Risk guard'),
+              subtitle: const Text(
+                'Daily loss limit, total exposure, max bots, kill switch',
+                style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const RiskGuardScreen()),
               ),
             ),
           ),
@@ -405,7 +421,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (ok == true) {
                 try {
                   final data = await auth.api.post('/api/v1/ops/kill-switch/', body: {});
-                  setState(() => message = 'Kill switch: stopped ${data['stopped']} bot(s).');
+                  setState(() => message = 'Stopped ${data['stopped']} bot(s). ${data['detail'] ?? ''}');
                 } catch (e) {
                   setState(() => message = e.toString());
                 }

@@ -49,6 +49,12 @@ class BotViewSet(viewsets.ModelViewSet):
                     {"detail": str(exc), "code": exc.code},
                     status=status.HTTP_403_FORBIDDEN,
                 )
+        from bots.guard import start_block_reason
+
+        blocked = start_block_reason(request.user, bot)
+        if blocked:
+            return Response({"detail": blocked, "code": "risk_guard"},
+                            status=status.HTTP_403_FORBIDDEN)
         from billing.enforcement import TierLimitError, assert_can_start_bot
 
         try:
@@ -721,3 +727,88 @@ def backtest_walk_forward(request):
     return Response(
         {"task_id": async_result.id, "status": "pending"}, status=status.HTTP_202_ACCEPTED
     )
+
+
+# --------------------------------------------------------------- risk guard
+_GUARD_FIELDS = ("enabled", "scope", "daily_loss_limit_pct", "daily_loss_limit_usd",
+                 "max_exposure_usd", "max_running_bots", "on_trip")
+
+
+@api_view(["GET", "PATCH"])
+@permission_classes([IsAuthenticated])
+def risk_guard(request):
+    """Account-wide limits across all of the user's bots."""
+    from decimal import Decimal as _D
+    from decimal import InvalidOperation
+
+    from bots.guard import guard_for, status_payload
+    from bots.models import AccountRiskGuard
+
+    guard = guard_for(request.user)
+    if request.method == "PATCH":
+        data = request.data
+        errors: dict[str, str] = {}
+        changed = []
+        for field in _GUARD_FIELDS:
+            if field not in data:
+                continue
+            raw = data[field]
+            if field == "enabled":
+                setattr(guard, field, bool(raw))
+            elif field == "scope":
+                if raw not in AccountRiskGuard.Scope.values:
+                    errors[field] = "Use 'live' or 'all'."
+                    continue
+                guard.scope = raw
+            elif field == "on_trip":
+                if raw not in AccountRiskGuard.OnTrip.values:
+                    errors[field] = "Use 'block_entries' or 'flatten'."
+                    continue
+                guard.on_trip = raw
+            elif field == "max_running_bots":
+                if raw in (None, ""):
+                    guard.max_running_bots = None
+                else:
+                    try:
+                        n = int(raw)
+                    except (TypeError, ValueError):
+                        errors[field] = "Whole number."
+                        continue
+                    if n < 1 or n > 1000:
+                        errors[field] = "Between 1 and 1000."
+                        continue
+                    guard.max_running_bots = n
+            else:
+                if raw in (None, ""):
+                    setattr(guard, field, None)
+                else:
+                    try:
+                        val = _D(str(raw))
+                    except (InvalidOperation, ValueError):
+                        errors[field] = "Number."
+                        continue
+                    hi = _D("100") if field == "daily_loss_limit_pct" else _D("1000000000")
+                    if not val.is_finite() or val <= 0 or val > hi:
+                        errors[field] = f"Between 0 and {hi}."
+                        continue
+                    setattr(guard, field, val.quantize(_D("0.01")))
+            changed.append(field)
+        if errors:
+            return Response(errors, status=status.HTTP_400_BAD_REQUEST)
+        if changed:
+            guard.save()
+            ControlAuditLog.objects.create(
+                user=request.user, action="risk_guard.update",
+                detail={f: str(getattr(guard, f)) for f in changed},
+            )
+    return Response(status_payload(guard))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def risk_guard_release(request):
+    from bots.guard import release, status_payload
+
+    guard = release(request.user)
+    ControlAuditLog.objects.create(user=request.user, action="kill_switch.release", detail={})
+    return Response(status_payload(guard))

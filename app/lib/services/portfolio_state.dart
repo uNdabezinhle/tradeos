@@ -180,6 +180,22 @@ class PortfolioState extends ChangeNotifier {
   Future<void> waiveCommission(String chargeId) async =>
       api.post('/api/v1/marketplace/charges/$chargeId/waive/');
 
+  // ------------------------------------------------------------ risk guard
+  Future<Map<String, dynamic>> riskGuard() async =>
+      Map<String, dynamic>.from(await api.get('/api/v1/risk-guard/') as Map);
+
+  Future<Map<String, dynamic>> updateRiskGuard(Map<String, dynamic> body) async =>
+      Map<String, dynamic>.from(await api.patch('/api/v1/risk-guard/', body: body) as Map);
+
+  Future<Map<String, dynamic>> killSwitch({bool flatten = false}) async {
+    final raw = await api.post('/api/v1/ops/kill-switch/', body: {'flatten': flatten});
+    await refresh();
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<Map<String, dynamic>> releaseKillSwitch() async =>
+      Map<String, dynamic>.from(await api.post('/api/v1/risk-guard/release/') as Map);
+
   // ------------------------------------------------------------ alerts
   Future<Map<String, dynamic>> alerts({bool unreadOnly = false}) async {
     final raw = Map<String, dynamic>.from(

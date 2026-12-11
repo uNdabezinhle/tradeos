@@ -9,6 +9,8 @@ from bots.views import (
     backtest_walk_forward,
     markets_list,
     presets_list,
+    risk_guard,
+    risk_guard_release,
     strategies_list,
 )
 
@@ -19,6 +21,8 @@ urlpatterns = [
     path("strategies/", strategies_list, name="strategies-list"),
     path("markets/", markets_list, name="markets-list"),
     path("presets/", presets_list, name="presets-list"),
+    path("risk-guard/", risk_guard, name="risk-guard"),
+    path("risk-guard/release/", risk_guard_release, name="risk-guard-release"),
     path("backtest/", backtest_start, name="backtest-start"),
     path("backtest/grid/", backtest_grid, name="backtest-grid"),
     # Must precede the <task_id> route, which would otherwise swallow it

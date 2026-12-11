@@ -182,3 +182,39 @@ class RiskRejection(models.Model):
     class Meta:
         db_table = "bots_riskrejection"
         ordering = ["-created_at"]
+
+
+class AccountRiskGuard(models.Model):
+    """Account-wide limits across all of a user's bots: daily loss, total
+    exposure and number of running bots, plus the user's kill switch."""
+
+    class Scope(models.TextChoices):
+        LIVE = "live", "Live bots only"
+        ALL = "all", "Live and demo bots"
+
+    class OnTrip(models.TextChoices):
+        BLOCK_ENTRIES = "block_entries", "Block new entries (keep exits running)"
+        FLATTEN = "flatten", "Close every position and stop the bots"
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                related_name="risk_guard")
+    enabled = models.BooleanField(default=True)
+    scope = models.CharField(max_length=8, choices=Scope.choices, default=Scope.LIVE)
+    daily_loss_limit_pct = models.DecimalField(max_digits=6, decimal_places=2, null=True,
+                                               blank=True)
+    daily_loss_limit_usd = models.DecimalField(max_digits=20, decimal_places=2, null=True,
+                                               blank=True)
+    max_exposure_usd = models.DecimalField(max_digits=20, decimal_places=2, null=True,
+                                           blank=True)
+    max_running_bots = models.PositiveIntegerField(null=True, blank=True)
+    on_trip = models.CharField(max_length=16, choices=OnTrip.choices,
+                               default=OnTrip.BLOCK_ENTRIES)
+    # Daily-limit trips lock until local midnight; the kill switch until released.
+    tripped_at = models.DateTimeField(null=True, blank=True)
+    trip_reason = models.CharField(max_length=255, blank=True, default="")
+    locked_until = models.DateTimeField(null=True, blank=True)
+    kill_switch = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "bots_accountriskguard"
