@@ -257,9 +257,16 @@ def request_withdrawal(user, amount_raw, payout_method_id) -> Withdrawal:
     with transaction.atomic():
         cash = ensure_cash_account(user, ASSET)
         Account.objects.select_for_update().get(pk=cash.pk)
-        if account_balance(cash) < amount:
+        balance = account_balance(cash)
+        if balance < amount:
             raise FundingError("Not enough free cash. Withdraw from bots first.",
                                "insufficient_cash")
+        if m == "live":
+            from wallet.demo_cash import seeded_total
+
+            if balance - seeded_total(cash) < amount:
+                raise FundingError("Demo cash can't be withdrawn — only money you added.",
+                                   "demo_cash")
         w = Withdrawal.objects.create(
             user=user, payout_method=method, amount_usdt=amount, rate_zar_per_usdt=rate,
             amount_zar=(amount * rate).quantize(CENT, rounding=ROUND_DOWN),

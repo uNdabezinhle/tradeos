@@ -56,6 +56,12 @@ class PortfolioState extends ChangeNotifier {
     return Map<String, dynamic>.from(data as Map);
   }
 
+  /// Whether demo cash can be seeded on this server, and why not.
+  Future<Map<String, dynamic>> demoCashStatus() async {
+    final data = await api.get('/api/v1/wallet/seed/');
+    return Map<String, dynamic>.from(data as Map);
+  }
+
   Future<void> seedCash([String amount = '10000']) async {
     await api.post('/api/v1/wallet/seed/', body: {'amount': amount});
     await refresh();

@@ -31,7 +31,7 @@ def demo_status() -> dict[str, Any]:
         {
             "id": "seed_cash",
             "title": "Seed demo cash",
-            "hint": "Wallet → Seed demo cash (DEBUG bookkeeping only)",
+            "hint": "Wallet → Seed demo cash (bookkeeping only, not real money)",
         },
         {
             "id": "create_shadow_bot",

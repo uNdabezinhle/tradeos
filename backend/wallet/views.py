@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from decimal import Decimal, InvalidOperation
 
-from django.conf import settings
 from rest_framework import permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -108,18 +107,24 @@ class DeallocateView(APIView):
 
 class SeedCashView(APIView):
     """
-    Demo/shadow seed only — available when DEBUG=True.
-    Credits the authenticated user's cash account. Not real money (FR-016).
+    Demo cash — a bookkeeping credit, not real money (FR-016).
+    GET says whether it's available here; POST credits the user's cash account.
+    See wallet/demo_cash.py for when it's allowed outside DEBUG.
     """
 
     permission_classes = [permissions.IsAuthenticated]
 
+    def get(self, request):
+        from wallet import demo_cash
+
+        return Response(demo_cash.status())
+
     def post(self, request):
-        if not settings.DEBUG:
-            return Response(
-                {"detail": "Seed cash is only available in development."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+        from wallet import demo_cash
+
+        reason = demo_cash.blocked_reason()
+        if reason:
+            return Response({"detail": reason}, status=status.HTTP_403_FORBIDDEN)
         amount_raw = request.data.get("amount", "10000")
         try:
             amount = Decimal(str(amount_raw))
@@ -127,11 +132,20 @@ class SeedCashView(APIView):
             return Response(
                 {"detail": "Invalid amount."}, status=status.HTTP_400_BAD_REQUEST
             )
-        if amount <= 0 or amount > Decimal("1000000"):
+        lim = demo_cash.limits()
+        if amount <= 0 or amount > lim["max_seed"]:
             return Response(
-                {"detail": "Amount must be between 0 and 1,000,000."},
+                {"detail": f"Amount must be between 0 and {lim['max_seed']:,.0f}."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if lim["max_balance"] is not None:
+            current = account_balance(ensure_cash_account(request.user))
+            if current + amount > lim["max_balance"]:
+                return Response(
+                    {"detail": f"Demo cash tops up to at most {lim['max_balance']:,.0f} USDT "
+                               f"free cash (you have {current:,.2f})."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         import uuid
 
         reference = f"api-seed:{request.user.id}:{uuid.uuid4()}"
