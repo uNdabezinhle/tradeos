@@ -202,3 +202,138 @@ def events(request):
     return Response([{"id": e.id, "title": e.title, "region": e.region, "impact": e.impact,
                       "at": e.at, "source_url": e.source_url}
                      for e in upcoming(days, regions)])
+
+
+
+# ------------------------------------------------------------------ demo gap bot
+GAP_FIELDS = {
+    "trade_size_zar": (Decimal("1000"), Decimal("10000000")),
+    "min_edge_pct": (Decimal("-5"), Decimal("20")),
+    "fee_pct": (Decimal("0"), Decimal("2")),
+    "transfer_fee_zar": (Decimal("0"), Decimal("5000")),
+}
+
+
+def _gap_params(d) -> dict:
+    from markets.models import GapBot
+
+    out = {}
+    for f, (lo, hi) in GAP_FIELDS.items():
+        if f in d and d[f] not in (None, ""):
+            try:
+                v = Decimal(str(d[f]))
+            except InvalidOperation as exc:
+                raise ValueError(f"{f} must be a number.") from exc
+            if not lo <= v <= hi:
+                raise ValueError(f"{f} must be between {lo} and {hi}.")
+            out[f] = v
+    if "transfer_minutes" in d:
+        try:
+            m = int(d["transfer_minutes"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("transfer_minutes must be a whole number.") from exc
+        if not 0 <= m <= 24 * 60:
+            raise ValueError("transfer_minutes must be between 0 and 1440.")
+        out["transfer_minutes"] = m
+    if "direction" in d:
+        if d["direction"] not in GapBot.Direction.values:
+            raise ValueError("direction must be both, sell_luno or sell_binance.")
+        out["direction"] = d["direction"]
+    if "asset" in d:
+        if str(d["asset"]).upper() not in ASSET_KEYS:
+            raise ValueError("asset must be BTC or ETH.")
+        out["asset"] = str(d["asset"]).upper()
+    return out
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def gap_simulate(request):
+    """Replay recorded samples with these settings (no bot created)."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from markets.gap import Params, simulate
+    from markets.models import PremiumSample
+
+    try:
+        clean = _gap_params(request.data)
+        days = max(1, min(int(request.data.get("days", 30)), 90))
+        start = Decimal(str(request.data.get("starting_balance_zar", "100000")))
+    except (ValueError, InvalidOperation) as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    asset = clean.pop("asset", "BTC")
+    samples = list(PremiumSample.objects.filter(
+        asset=asset, taken_at__gte=timezone.now() - timedelta(days=days)).order_by("taken_at"))
+    out = simulate(samples, Params(**clean), start)
+    out.update({"asset": asset, "days": days, "samples": len(samples), "mode": "SIMULATED",
+                "note": "Replays recorded 5-minute prices with your fee, transfer-fee and "
+                        "transfer-time assumptions. Real fills, limits and exchange-control "
+                        "rules will differ."})
+    return Response(out)
+
+
+def _gap_out(bot) -> dict:
+    from markets.gap import report
+
+    closed = list(bot.cycles.filter(status="closed").order_by("opened_at"))
+    open_c = bot.cycles.filter(status="in_transit").first()
+    rep = report([type("C", (), {
+        "direction": c.direction, "size_zar": c.size_zar,
+        "expected_edge_pct": c.expected_edge_pct, "opened_at": c.opened_at,
+        "closed_at": c.closed_at, "pnl_zar": c.pnl_zar})() for c in closed],
+        bot.starting_balance_zar, bot.balance_zar, open_c)
+    return {"id": bot.id, "name": bot.name, "asset": bot.asset, "direction": bot.direction,
+            "starting_balance_zar": str(bot.starting_balance_zar),
+            "trade_size_zar": str(bot.trade_size_zar), "min_edge_pct": str(bot.min_edge_pct),
+            "fee_pct": str(bot.fee_pct), "transfer_fee_zar": str(bot.transfer_fee_zar),
+            "transfer_minutes": bot.transfer_minutes, "active": bot.active,
+            "in_transit": {"direction": open_c.direction, "size_zar": str(open_c.size_zar),
+                           "arrives_at": open_c.arrives_at} if open_c else None,
+            **rep}
+
+
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+def gap_bots(request):
+    from markets.models import GapBot
+
+    if request.method == "GET":
+        return Response([_gap_out(b) for b in request.user.gap_bots.all()])
+    try:
+        clean = _gap_params(request.data)
+        start = Decimal(str(request.data.get("starting_balance_zar", "100000")))
+        if not Decimal("1000") <= start <= Decimal("100000000"):
+            raise ValueError("starting_balance_zar must be between 1000 and 100000000.")
+    except (ValueError, InvalidOperation) as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    if request.user.gap_bots.count() >= 5:
+        return Response({"detail": "Up to 5 demo gap bots."}, status=status.HTTP_400_BAD_REQUEST)
+    name = str(request.data.get("name") or f"{clean.get('asset', 'BTC')} gap bot")[:60]
+    bot = GapBot.objects.create(user=request.user, name=name, starting_balance_zar=start,
+                                balance_zar=start, **clean)
+    return Response(_gap_out(bot), status=status.HTTP_201_CREATED)
+
+
+@api_view(["PATCH", "DELETE"])
+@permission_classes([IsAuthenticated])
+def gap_bot(request, pk):
+    bot = request.user.gap_bots.filter(pk=pk).first()
+    if bot is None:
+        return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+    if request.method == "DELETE":
+        bot.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+    try:
+        clean = _gap_params({k: v for k, v in request.data.items() if k != "asset"})
+    except ValueError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    for k, v in clean.items():
+        setattr(bot, k, v)
+    if "active" in request.data:
+        bot.active = bool(request.data["active"])
+    if "name" in request.data:
+        bot.name = str(request.data["name"])[:60]
+    bot.save()
+    return Response(_gap_out(bot))

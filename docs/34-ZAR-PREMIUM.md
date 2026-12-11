@@ -14,3 +14,12 @@ premium = Luno ZAR mid ÷ (Binance USDT mid × Luno USDT/ZAR mid) − 1
 - **App:** Portfolio → ⇄ icon.
 
 A demo-only bot that trades the gap could come next. The data here is what it would need.
+
+## Demo gap bot
+
+A **demo-only** bot that trades the gap with simulated rand: `POST /api/v1/premium/gap/bots/` (up to 5 per user). App: Luno vs Binance → *Demo bot*.
+
+- **Cycle:** when the expected net edge (best gross edge − costs) is at least `min_edge_pct`, it buys `trade_size_zar` worth on the cheaper side. It then waits `transfer_minutes` while the coins move, and sells on the other side at the first 5-minute sample after arrival. Prices keep moving during transit, so a gap that closes in the meantime turns into a loss.
+- **Costs:** `fee_pct` on each of three trades (the USDT/ZAR leg plus two coin trades) and `transfer_fee_zar` twice per cycle. Defaults: 0.1%, R50, 30 min, 0.5% minimum net edge, one cycle at a time.
+- **Test on history:** `POST /api/v1/premium/gap/simulate/` replays the recorded samples (up to 90 days) with any settings, before you start a bot.
+- Live demo bots step on every premium sample. No orders are ever placed.

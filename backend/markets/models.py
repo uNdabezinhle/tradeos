@@ -106,3 +106,61 @@ class EconomicEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.title} @ {self.at:%Y-%m-%d %H:%M}"
+
+
+class GapBot(models.Model):
+    """Demo-only bot trading the Luno vs Binance gap with simulated money.
+
+    Assumes coins are bought on one exchange, transferred (taking
+    ``transfer_minutes`` while prices keep moving) and sold on the other.
+    """
+
+    class Direction(models.TextChoices):
+        BOTH = "both", "Whichever side pays"
+        SELL_LUNO = "sell_luno", "Buy on Binance, sell on Luno"
+        SELL_BINANCE = "sell_binance", "Buy on Luno, sell on Binance"
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="gap_bots")
+    name = models.CharField(max_length=60)
+    asset = models.CharField(max_length=8, choices=ASSETS, default="BTC")
+    direction = models.CharField(max_length=16, choices=Direction.choices,
+                                 default=Direction.BOTH)
+    starting_balance_zar = models.DecimalField(max_digits=16, decimal_places=2,
+                                               default=Decimal("100000"))
+    balance_zar = models.DecimalField(max_digits=16, decimal_places=2,
+                                      default=Decimal("100000"))
+    trade_size_zar = models.DecimalField(max_digits=16, decimal_places=2,
+                                         default=Decimal("50000"))
+    min_edge_pct = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal("0.5"))
+    fee_pct = models.DecimalField(max_digits=5, decimal_places=3, default=Decimal("0.1"))
+    transfer_fee_zar = models.DecimalField(max_digits=10, decimal_places=2,
+                                           default=Decimal("50"))
+    transfer_minutes = models.PositiveIntegerField(default=30)
+    active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class GapCycle(models.Model):
+    class Status(models.TextChoices):
+        IN_TRANSIT = "in_transit", "In transit"
+        CLOSED = "closed", "Closed"
+
+    bot = models.ForeignKey(GapBot, on_delete=models.CASCADE, related_name="cycles")
+    direction = models.CharField(max_length=16)
+    status = models.CharField(max_length=12, choices=Status.choices,
+                              default=Status.IN_TRANSIT)
+    size_zar = models.DecimalField(max_digits=16, decimal_places=2)
+    quantity = models.DecimalField(max_digits=24, decimal_places=10)
+    expected_edge_pct = models.DecimalField(max_digits=8, decimal_places=4)
+    opened_at = models.DateTimeField()
+    arrives_at = models.DateTimeField()
+    closed_at = models.DateTimeField(null=True, blank=True)
+    proceeds_zar = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    pnl_zar = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+
+    class Meta:
+        ordering = ["-opened_at"]

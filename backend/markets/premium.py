@@ -77,6 +77,12 @@ def sample(assets=("BTC", "ETH")) -> list[PremiumSample]:
             usdtzar_bid=fx[0], usdtzar_ask=fx[1], taken_at=now, **vals))
     for s in out:
         check_alerts(s)
+        try:
+            from markets.gap import step_bots
+
+            step_bots(s)
+        except Exception:
+            logger.exception("Demo gap bots failed on %s", s.asset)
     return out
 
 

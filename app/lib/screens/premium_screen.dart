@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import 'gap_bot_screen.dart';
 
 /// Luno (ZAR) vs Binance (USDT) price gap.
 class PremiumScreen extends StatefulWidget {
@@ -96,7 +97,18 @@ class _PremiumScreenState extends State<PremiumScreen> {
     final alerts = ((d?['alerts'] as List?) ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
     final prem = double.tryParse('${cur?['premium_pct']}') ?? 0;
     return Scaffold(
-      appBar: AppBar(title: const Text('Luno vs Binance')),
+      appBar: AppBar(
+        title: const Text('Luno vs Binance'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => GapBotScreen(asset: asset)),
+            ),
+            icon: const Icon(Icons.smart_toy_outlined),
+            label: const Text('Demo bot'),
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _addAlert,
         icon: const Icon(Icons.add_alert_outlined),
