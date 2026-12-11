@@ -180,6 +180,32 @@ class PortfolioState extends ChangeNotifier {
   Future<void> waiveCommission(String chargeId) async =>
       api.post('/api/v1/marketplace/charges/$chargeId/waive/');
 
+  // ------------------------------------------------------------ strategy builder
+  Map<String, dynamic>? rulesCatalogue;
+
+  Future<Map<String, dynamic>> loadRulesCatalogue() async {
+    rulesCatalogue ??= Map<String, dynamic>.from(await api.get('/api/v1/rules/') as Map);
+    return rulesCatalogue!;
+  }
+
+  Future<Map<String, dynamic>> validateRules(Map<String, dynamic> rules) async =>
+      Map<String, dynamic>.from(await api.post('/api/v1/rules/validate/', body: {'rules': rules}) as Map);
+
+  Future<List<Map<String, dynamic>>> customStrategies() async {
+    final raw = await api.get('/api/v1/custom-strategies/');
+    final list = raw is Map ? (raw['results'] as List? ?? []) : (raw as List);
+    return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> saveCustomStrategy(Map<String, dynamic> body, {String? id}) async {
+    final raw = id == null
+        ? await api.post('/api/v1/custom-strategies/', body: body)
+        : await api.patch('/api/v1/custom-strategies/$id/', body: body);
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  Future<void> deleteCustomStrategy(String id) async => api.delete('/api/v1/custom-strategies/$id/');
+
   // ------------------------------------------------------------ risk guard
   Future<Map<String, dynamic>> riskGuard() async =>
       Map<String, dynamic>.from(await api.get('/api/v1/risk-guard/') as Map);

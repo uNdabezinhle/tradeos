@@ -8,6 +8,7 @@ import '../widgets/market_picker.dart';
 import '../widgets/preset_picker.dart';
 import '../widgets/mode_badge.dart';
 import '../widgets/pnl_text.dart';
+import 'strategy_builder_screen.dart';
 
 class BacktestScreen extends StatefulWidget {
   const BacktestScreen({super.key});
@@ -174,7 +175,18 @@ class _BacktestScreenState extends State<BacktestScreen> {
     if (!keys.contains(strategyKey) && keys.isNotEmpty) strategyKey = keys.first;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Backtest')),
+      appBar: AppBar(
+        title: const Text('Backtest'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const StrategyLibraryScreen()),
+            ),
+            icon: const Icon(Icons.account_tree_outlined),
+            label: const Text('Strategy builder'),
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [

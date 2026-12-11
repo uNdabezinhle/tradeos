@@ -218,3 +218,21 @@ class AccountRiskGuard(models.Model):
 
     class Meta:
         db_table = "bots_accountriskguard"
+
+
+class CustomStrategy(models.Model):
+    """A saved no-code rule set. Bots copy the rules into their params when
+    created, so editing a saved strategy never changes a running bot."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                              related_name="custom_strategies")
+    name = models.CharField(max_length=80)
+    description = models.CharField(max_length=500, blank=True, default="")
+    rules = models.JSONField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "bots_customstrategy"
+        ordering = ["-updated_at"]

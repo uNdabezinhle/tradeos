@@ -442,6 +442,31 @@ class EmaScalpStrategy(Strategy):
         return Signal(Intent.HOLD, reason="No EMA cross")
 
 
+class CustomRulesStrategy(Strategy):
+    """User-built strategy: indicator conditions combined with AND/OR (bots/rules.py)."""
+
+    key = "custom_rules"
+    display_name = "Custom rules"
+    param_schema: dict[str, Any] = {}
+    supports_short = True
+    listed = False  # chosen through the strategy builder, not the plain picker
+
+    def validate_params(self, params: dict[str, Any]) -> dict[str, Any]:
+        from bots.rules import validate_rules
+
+        return {"rules": validate_rules((params or {}).get("rules"))}
+
+    def evaluate(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        from bots.rules import evaluate_rules
+
+        return evaluate_rules(params.get("rules") or {}, candles, "long")
+
+    def evaluate_short(self, candles: list[Candle], params: dict[str, Any]) -> Signal:
+        from bots.rules import evaluate_rules
+
+        return evaluate_rules(params.get("rules") or {}, candles, "short")
+
+
 STRATEGY_REGISTRY: dict[str, Strategy] = {
     SmaCrossoverStrategy.key: SmaCrossoverStrategy(),
     RsiMeanReversionStrategy.key: RsiMeanReversionStrategy(),
@@ -449,6 +474,7 @@ STRATEGY_REGISTRY: dict[str, Strategy] = {
     BollingerMeanReversionStrategy.key: BollingerMeanReversionStrategy(),
     DcaAccumulateStrategy.key: DcaAccumulateStrategy(),
     EmaScalpStrategy.key: EmaScalpStrategy(),
+    CustomRulesStrategy.key: CustomRulesStrategy(),
 }
 
 
@@ -468,4 +494,5 @@ def list_strategies() -> list[dict[str, Any]]:
             "supports_short": s.supports_short,
         }
         for s in STRATEGY_REGISTRY.values()
+        if getattr(s, "listed", True)
     ]

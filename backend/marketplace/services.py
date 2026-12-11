@@ -336,6 +336,10 @@ _REDACTIONS = [
     (r"\b(oversold|overbought|band|bands|σ)\s*[\d.]+", r"\1"),
     (r"\(\s*[\d.]+\s*σ\s*\)", ""),
     (r"\b(period|limit)\s*[\d.]+", r"\1"),
+    # No-code rules: indicator arguments, thresholds and bar offsets.
+    (r"\(\s*\d[\d.,\s]*\)", ""),
+    (r"([<>]=?)\s*-?\d[\d.]*", r"\1 N"),
+    (r"\s*\[\d+ bars? ago\]", " [earlier bar]"),
 ]
 
 

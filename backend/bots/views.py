@@ -812,3 +812,125 @@ def risk_guard_release(request):
     guard = release(request.user)
     ControlAuditLog.objects.create(user=request.user, action="kill_switch.release", detail={})
     return Response(status_payload(guard))
+
+
+# --------------------------------------------------------------- strategy builder
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def rules_catalogue(request):
+    """Indicators, comparisons and limits for the no-code builder."""
+    from bots import rules as R
+
+    return Response({
+        "indicators": [
+            {"key": k, "label": v["label"],
+             "params": [{"name": p, "default": d, "min": lo, "max": hi,
+                         "integer": isinstance(d, int)}
+                        for p, (d, lo, hi) in v["params"].items()]}
+            for k, v in R.INDICATORS.items()
+        ],
+        "ops": [
+            {"key": ">", "label": "is above"}, {"key": "<", "label": "is below"},
+            {"key": ">=", "label": "is at or above"}, {"key": "<=", "label": "is at or below"},
+            {"key": "crosses_above", "label": "crosses above"},
+            {"key": "crosses_below", "label": "crosses below"},
+            {"key": "rising", "label": "is rising for"},
+            {"key": "falling", "label": "is falling for"},
+        ],
+        "sections": list(R.SECTIONS),
+        "limits": {"max_conditions": R.MAX_CONDITIONS, "max_depth": R.MAX_DEPTH,
+                   "max_period": R.MAX_PERIOD, "max_offset": R.MAX_OFFSET},
+        "templates": RULE_TEMPLATES,
+    })
+
+
+RULE_TEMPLATES = [
+    {
+        "name": "Golden cross with RSI filter",
+        "rules": {
+            "long_entry": {"all": [
+                {"left": {"ind": "ema", "period": 50}, "op": "crosses_above",
+                 "right": {"ind": "ema", "period": 200}},
+                {"left": {"ind": "rsi", "period": 14}, "op": "<", "right": {"value": 70}},
+            ]},
+            "long_exit": {"any": [
+                {"left": {"ind": "ema", "period": 50}, "op": "crosses_below",
+                 "right": {"ind": "ema", "period": 200}},
+            ]},
+        },
+    },
+    {
+        "name": "MACD momentum",
+        "rules": {
+            "long_entry": {"all": [
+                {"left": {"ind": "macd", "fast": 12, "slow": 26}, "op": "crosses_above",
+                 "right": {"ind": "macd_signal", "fast": 12, "slow": 26, "signal": 9}},
+                {"left": {"ind": "close"}, "op": ">", "right": {"ind": "sma", "period": 100}},
+            ]},
+            "long_exit": {"any": [
+                {"left": {"ind": "macd", "fast": 12, "slow": 26}, "op": "crosses_below",
+                 "right": {"ind": "macd_signal", "fast": 12, "slow": 26, "signal": 9}},
+            ]},
+        },
+    },
+    {
+        "name": "20-bar breakout (long and short)",
+        "rules": {
+            "long_entry": {"all": [
+                {"left": {"ind": "close"}, "op": ">",
+                 "right": {"ind": "highest", "period": 20, "offset": 1}},
+            ]},
+            "long_exit": {"all": [
+                {"left": {"ind": "close"}, "op": "<",
+                 "right": {"ind": "lowest", "period": 10, "offset": 1}},
+            ]},
+            "short_entry": {"all": [
+                {"left": {"ind": "close"}, "op": "<",
+                 "right": {"ind": "lowest", "period": 20, "offset": 1}},
+            ]},
+            "short_exit": {"all": [
+                {"left": {"ind": "close"}, "op": ">",
+                 "right": {"ind": "highest", "period": 10, "offset": 1}},
+            ]},
+        },
+    },
+]
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def rules_validate(request):
+    """Check a rule set and return it cleaned, with a plain-English summary."""
+    from bots import rules as R
+
+    try:
+        clean = R.validate_rules(request.data.get("rules"))
+    except R.RuleError as exc:
+        return Response({"valid": False, "detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({"valid": True, "rules": clean, "explain": R.explain(clean),
+                     "lookback": R.lookback(clean)})
+
+
+class CustomStrategyViewSet(viewsets.ModelViewSet):
+    """Saved no-code strategies (list/create/retrieve/update/delete)."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        from bots.models import CustomStrategy
+
+        return CustomStrategy.objects.filter(owner=self.request.user)
+
+    def get_serializer_class(self):
+        from bots.serializers import CustomStrategySerializer
+
+        return CustomStrategySerializer
+
+    def perform_create(self, serializer):
+        from bots.models import CustomStrategy
+
+        if CustomStrategy.objects.filter(owner=self.request.user).count() >= 50:
+            from rest_framework.exceptions import ValidationError
+
+            raise ValidationError({"detail": "You can save up to 50 strategies."})
+        serializer.save(owner=self.request.user)

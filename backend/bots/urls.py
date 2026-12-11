@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from bots.views import (
     BotViewSet,
+    CustomStrategyViewSet,
     backtest_grid,
     backtest_start,
     backtest_status,
@@ -11,17 +12,22 @@ from bots.views import (
     presets_list,
     risk_guard,
     risk_guard_release,
+    rules_catalogue,
+    rules_validate,
     strategies_list,
 )
 
 router = DefaultRouter()
 router.register(r"bots", BotViewSet, basename="bot")
+router.register(r"custom-strategies", CustomStrategyViewSet, basename="custom-strategy")
 
 urlpatterns = [
     path("strategies/", strategies_list, name="strategies-list"),
     path("markets/", markets_list, name="markets-list"),
     path("presets/", presets_list, name="presets-list"),
     path("risk-guard/", risk_guard, name="risk-guard"),
+    path("rules/", rules_catalogue, name="rules-catalogue"),
+    path("rules/validate/", rules_validate, name="rules-validate"),
     path("risk-guard/release/", risk_guard_release, name="risk-guard-release"),
     path("backtest/", backtest_start, name="backtest-start"),
     path("backtest/grid/", backtest_grid, name="backtest-grid"),

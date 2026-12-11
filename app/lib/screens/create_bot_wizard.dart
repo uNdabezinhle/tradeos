@@ -6,6 +6,7 @@ import '../theme/tokens.dart';
 import '../widgets/market_picker.dart';
 import '../widgets/preset_picker.dart';
 import '../widgets/mode_badge.dart';
+import 'strategy_builder_screen.dart';
 
 const _defaultSymbol = {
   'paper': 'BTC/USDT',
@@ -38,7 +39,10 @@ const _leverageVenues = {'binance_futures', 'metatrader'};
 
 /// Four steps: strategy → market → risk → mode (mode last by design).
 class CreateBotWizard extends StatefulWidget {
-  const CreateBotWizard({super.key});
+  const CreateBotWizard({super.key, this.customStrategy});
+
+  /// A saved no-code strategy ({id, name, rules}) to start the bot from.
+  final Map<String, dynamic>? customStrategy;
 
   @override
   State<CreateBotWizard> createState() => _CreateBotWizardState();
@@ -69,6 +73,13 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
   @override
   void initState() {
     super.initState();
+    final custom = widget.customStrategy;
+    if (custom != null) {
+      strategyKey = 'custom_rules';
+      params = {'rules': custom['rules']};
+      name = '${custom['name']}';
+      allowShort = (custom['rules'] as Map?)?.containsKey('short_entry') == true;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final p = context.read<PortfolioState>();
       if (p.strategies.isEmpty) p.refresh();
@@ -96,6 +107,7 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
   }
 
   bool _strategySupportsShort(List<Map<String, dynamic>> strategies) {
+    if (strategyKey == 'custom_rules') return true;
     final match = strategies.where((s) => s['key'] == strategyKey).toList();
     return match.isEmpty ? true : match.first['supports_short'] != false;
   }
@@ -118,6 +130,7 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
         'interval': interval,
         'strategy_key': strategyKey,
         'strategy_params': params,
+        if (widget.customStrategy != null) 'custom_strategy_id': '${widget.customStrategy!['id']}',
         'max_position_pct': maxPosition,
         'stop_loss_pct': stopLoss.isEmpty ? null : stopLoss,
         'take_profit_pct': takeProfit.isEmpty ? null : takeProfit,
@@ -161,12 +174,42 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(error!, style: const TextStyle(color: TradeosColors.loss)),
             ),
-          if (step == 0) ...[
+          if (step == 0 && widget.customStrategy != null) ...[
+            const Text('Strategy', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
+            const SizedBox(height: 12),
+            TextFormField(
+              initialValue: name,
+              decoration: const InputDecoration(labelText: 'Bot name'),
+              onChanged: (v) => name = v,
+            ),
+            const SizedBox(height: 12),
+            Card(
+              child: ListTile(
+                leading: const Icon(Icons.account_tree_outlined),
+                title: Text('Custom: ${widget.customStrategy!['name']}'),
+                subtitle: Text(
+                  ((widget.customStrategy!['explain'] as Map?) ?? {})
+                      .entries
+                      .map((e) => '${e.key.toString().replaceAll('_', ' ')}: ${e.value}')
+                      .join('\n'),
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
+          ] else if (step == 0) ...[
             const Text('Strategy', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
             const SizedBox(height: 12),
             TextField(
               decoration: const InputDecoration(labelText: 'Bot name'),
               onChanged: (v) => name = v,
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).pushReplacement(
+                MaterialPageRoute(builder: (_) => const StrategyLibraryScreen()),
+              ),
+              icon: const Icon(Icons.account_tree_outlined),
+              label: const Text('Build your own strategy'),
             ),
             const SizedBox(height: 12),
             PresetPicker(
@@ -200,7 +243,7 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
                 ),
               );
             }),
-            if (strategyKey != null) ...[
+            if (strategyKey != null && strategyKey != 'custom_rules') ...[
               const SizedBox(height: 12),
               const Text('Parameters', style: TextStyle(fontWeight: FontWeight.w600)),
               ...params.entries.map(

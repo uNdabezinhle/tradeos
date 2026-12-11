@@ -40,6 +40,8 @@ class BotSerializer(serializers.ModelSerializer):
     # Start from one of the default indicator configurations (bots/presets.py);
     # any field sent explicitly overrides the preset's value.
     preset = serializers.CharField(write_only=True, required=False)
+    # Start from a saved no-code strategy (bots/rules.py); its rules are copied in.
+    custom_strategy_id = serializers.UUIDField(write_only=True, required=False)
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -66,6 +68,18 @@ class BotSerializer(serializers.ModelSerializer):
                 )
             merged = {**bot_fields(key), **{k: v for k, v in data.items()}}
             data = merged
+        cid = data.get("custom_strategy_id") if hasattr(data, "get") else None
+        if cid:
+            from bots.models import CustomStrategy
+
+            request = self.context.get("request")
+            saved = CustomStrategy.objects.filter(
+                pk=cid, owner=getattr(request, "user", None)).first() if request else None
+            if saved is None:
+                raise serializers.ValidationError(
+                    {"custom_strategy_id": ["Saved strategy not found."]})
+            data = {**{k: v for k, v in data.items()},
+                    "strategy_key": "custom_rules", "strategy_params": {"rules": saved.rules}}
         return super().to_internal_value(data)
     equity = serializers.SerializerMethodField()
     position_quantity = serializers.SerializerMethodField()
@@ -96,6 +110,7 @@ class BotSerializer(serializers.ModelSerializer):
             "commission_pct",
             "acknowledge_live_risk",
             "preset",
+            "custom_strategy_id",
             "status",
             "last_error",
             "last_tick_at",
@@ -313,6 +328,7 @@ class BotSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         validated_data.pop("acknowledge_live_risk", None)
         validated_data.pop("preset", None)
+        validated_data.pop("custom_strategy_id", None)
         # Default SHADOW (FR-023)
         validated_data.setdefault("execution_mode", Bot.ExecutionMode.SHADOW)
         from django.utils import timezone
@@ -326,6 +342,7 @@ class BotSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         validated_data.pop("acknowledge_live_risk", None)
         validated_data.pop("preset", None)
+        validated_data.pop("custom_strategy_id", None)
         if hasattr(instance, "pool"):
             locked = {"strategy_key", "strategy_params", "interval", "symbol", "venue",
                       "stop_loss_pct", "take_profit_pct", "max_position_pct", "max_drawdown_pct",
@@ -393,3 +410,30 @@ class EquitySerializer(serializers.ModelSerializer):
     class Meta:
         model = EquitySnapshot
         fields = ("equity", "taken_at", "mark_price")
+
+
+class CustomStrategySerializer(serializers.ModelSerializer):
+    explain = serializers.SerializerMethodField()
+
+    class Meta:
+        from bots.models import CustomStrategy
+
+        model = CustomStrategy
+        fields = ("id", "name", "description", "rules", "explain", "created_at", "updated_at")
+        read_only_fields = ("id", "explain", "created_at", "updated_at")
+
+    def get_explain(self, obj) -> dict:
+        from bots.rules import explain
+
+        try:
+            return explain(obj.rules)
+        except Exception:
+            return {}
+
+    def validate_rules(self, value):
+        from bots.rules import RuleError, validate_rules
+
+        try:
+            return validate_rules(value)
+        except RuleError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
