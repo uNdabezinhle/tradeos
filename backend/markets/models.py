@@ -54,3 +54,27 @@ class PremiumAlert(models.Model):
         if self.direction == self.Direction.ABOVE:
             return premium >= self.threshold_pct
         return premium <= self.threshold_pct
+
+
+class WatchAlert(models.Model):
+    """Price / indicator alert on a pair, no bot needed. The condition uses the
+    strategy builder's rule format (bots/rules.py), evaluated on closed candles."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="watch_alerts")
+    venue = models.CharField(max_length=32, default="binance")
+    symbol = models.CharField(max_length=32)
+    interval = models.CharField(max_length=8, default="1h")
+    condition = models.JSONField()
+    note = models.CharField(max_length=120, blank=True, default="")
+    repeat = models.BooleanField(default=False)  # off: fire once, then switch off
+    active = models.BooleanField(default=True)
+    armed = models.BooleanField(default=True)  # repeat alerts re-arm when false again
+    last_candle_ts = models.BigIntegerField(null=True, blank=True)
+    last_fired_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["active", "venue", "symbol", "interval"])]

@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../services/portfolio_state.dart';
 import '../services/push_service.dart';
 import '../theme/tokens.dart';
+import 'watchlist_screen.dart';
 
 IconData _iconFor(String kind) {
   switch (kind) {
@@ -76,6 +77,13 @@ class _AlertsScreenState extends State<AlertsScreen> {
       appBar: AppBar(
         title: const Text('Alerts'),
         actions: [
+          IconButton(
+            tooltip: 'Watchlist alerts',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const WatchlistScreen()),
+            ),
+            icon: const Icon(Icons.visibility_outlined),
+          ),
           IconButton(tooltip: 'Mark all read', onPressed: _readAll, icon: const Icon(Icons.done_all)),
           IconButton(
             tooltip: 'Alert settings',

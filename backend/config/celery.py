@@ -38,6 +38,10 @@ app.conf.beat_schedule = {
         "task": "competitions.tasks.advance_competitions",
         "schedule": 120.0,
     },
+    "watchlist-alerts": {
+        "task": "markets.tasks.run_watchlist",
+        "schedule": 60.0,
+    },
     "sample-zar-premium": {
         "task": "markets.tasks.sample_premium",
         "schedule": 300.0,

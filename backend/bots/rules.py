@@ -148,6 +148,31 @@ def validate_rules(raw: Any) -> dict[str, Any]:
     return out
 
 
+def validate_condition(raw: Any) -> dict[str, Any]:
+    """One condition or group, for watchlist alerts."""
+    return _clean_node(raw, "alert", 0, [0])
+
+
+def evaluate_condition(node: dict[str, Any], candles) -> tuple[bool | None, dict[str, Any]]:
+    """(result, latest operand values) for a validated condition."""
+    book = _Book(candles)
+    values: dict[str, Any] = {}
+
+    def collect(n):
+        if "all" in n or "any" in n:
+            for x in n.get("all") or n.get("any"):
+                collect(x)
+            return
+        for side in ("left", "right"):
+            op = n.get(side)
+            if op and "value" not in op:
+                v = book.at(op)
+                values[describe_operand(op)] = None if v is None else round(v, 8)
+
+    collect(node)
+    return _eval(node, book), values
+
+
 def lookback(rules: dict[str, Any]) -> int:
     """Bars of history the rules need."""
     need = 2

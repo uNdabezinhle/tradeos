@@ -15,3 +15,10 @@ def prune_premium() -> int:
     from markets.premium import prune
 
     return prune()
+
+
+@shared_task
+def run_watchlist() -> dict:
+    from markets.watchlist import run_checks
+
+    return run_checks()
