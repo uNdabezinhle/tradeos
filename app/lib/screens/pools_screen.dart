@@ -131,7 +131,7 @@ class _PoolsTabState extends State<PoolsTab> {
                         color: (double.tryParse('${p['return_since_start_pct']}') ?? 0) >= 0
                             ? TradeosColors.profit
                             : TradeosColors.loss))),
-                Text('${fmt2(p['equity'])}', style: tabular(const TextStyle(fontSize: 11, color: TradeosColors.textMuted))),
+                Text(fmt2(p['equity']), style: tabular(const TextStyle(fontSize: 11, color: TradeosColors.textMuted))),
               ]),
             ),
           ),
