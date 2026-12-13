@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import '../theme/format.dart';
 
 /// Account-wide limits across every bot, plus the kill switch.
 class RiskGuardScreen extends StatefulWidget {
@@ -182,7 +183,7 @@ class _RiskGuardScreenState extends State<RiskGuardScreen> {
                 const Text('Today', style: TextStyle(color: TradeosColors.textMuted)),
                 const SizedBox(height: 4),
                 Text(
-                  '${pnl >= 0 ? '+' : ''}${today['pnl']} (${today['pnl_pct']}%)',
+                  '${pnl >= 0 ? '+' : ''}${fmt2(today['pnl'])} (${today['pnl_pct']}%)',
                   style: tabular(TextStyle(
                     fontSize: 24,
                     fontWeight: FontWeight.w800,

@@ -6,6 +6,7 @@ import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import 'competitions_screen.dart';
 import 'pools_screen.dart';
+import '../theme/format.dart';
 
 /// Browse bots other traders share, copy one onto your demo wallet, and see
 /// what your own listings earn.
@@ -369,7 +370,7 @@ class _MarketplaceEarningsScreenState extends State<MarketplaceEarningsScreen> {
         if (error != null) Text(error!, style: const TextStyle(color: TradeosColors.loss)),
         const Text('As a creator', style: TextStyle(fontWeight: FontWeight.w700)),
         if (earnings != null) ...[
-          Text('Accrued ${earnings!['total_accrued']} · settled ${earnings!['total_settled']} USDT '
+          Text('Accrued ${fmt2(earnings!['total_accrued'])} · settled ${fmt2(earnings!['total_settled'])} USDT '
               '(platform keeps ${earnings!['platform_share_pct']}%)',
               style: tabular(const TextStyle(fontSize: 13))),
           Text('${earnings!['note']}', style: const TextStyle(fontSize: 11, color: TradeosColors.textMuted)),
@@ -385,7 +386,7 @@ class _MarketplaceEarningsScreenState extends State<MarketplaceEarningsScreen> {
           ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            title: Text('Unpaid ${c['creator_amount']} USDT · ${c['listing_title']}'),
+            title: Text('Unpaid ${fmt2(c['creator_amount'])} USDT · ${c['listing_title']}'),
             subtitle: (c['last_failure'] ?? '').toString().isEmpty
                 ? null
                 : Text('${c['last_failure']}', style: const TextStyle(fontSize: 11)),
@@ -398,7 +399,7 @@ class _MarketplaceEarningsScreenState extends State<MarketplaceEarningsScreen> {
         const Text('Bots I copied', style: TextStyle(fontWeight: FontWeight.w700)),
         if (copies != null && unpaid.isNotEmpty) ...[
           Text(
-            'Commission owed: ${copies!['total_owed']} USDT'
+            'Commission owed: ${fmt2(copies!['total_owed'])} USDT'
             '${copies!['overdue'] == true ? ' · OVERDUE (no new copies or live promotions until paid)' : ''}',
             style: tabular(TextStyle(
               fontSize: 13,

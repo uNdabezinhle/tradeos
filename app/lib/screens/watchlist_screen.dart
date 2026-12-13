@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/market_picker.dart';
+import '../theme/format.dart';
 
 /// Quick condition templates for the add dialog.
 const _kinds = {
@@ -194,7 +195,7 @@ class _AddWatchSheetState extends State<_AddWatchSheet> {
       final m = Map<String, dynamic>.from(r as Map);
       final values = (m['values'] as Map?)?.entries.map((e) => '${e.key} ${e.value}').join(', ') ?? '';
       setState(() {
-        preview = 'Last close ${m['last_close']}${values.isEmpty ? '' : ' · $values'} · '
+        preview = 'Last close ${fmtPrice(m['last_close'])}${values.isEmpty ? '' : ' · $values'} · '
             '${m['met'] == true ? 'condition is true now' : 'not true now'}';
         error = null;
       });

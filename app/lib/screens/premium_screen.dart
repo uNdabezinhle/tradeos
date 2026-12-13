@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import 'gap_bot_screen.dart';
+import '../theme/format.dart';
 
 /// Luno (ZAR) vs Binance (USDT) price gap.
 class PremiumScreen extends StatefulWidget {
@@ -160,13 +161,13 @@ class _PremiumScreenState extends State<PremiumScreen> {
               )),
             ),
             Text(
-              '$asset costs ${prem >= 0 ? 'more' : 'less'} on Luno than on Binance at R${cur['usdtzar']}/USDT'
+              '$asset costs ${prem >= 0 ? 'more' : 'less'} on Luno than on Binance at R${fmtPrice(cur['usdtzar'])}/USDT'
               '${cur['stale'] == true ? ' (last sample is old)' : ''}',
               style: const TextStyle(fontSize: 12, color: TradeosColors.textMuted),
             ),
             const SizedBox(height: 8),
             Text(
-              'Luno R${cur['luno_bid']} / R${cur['luno_ask']} · Binance ${cur['binance_bid']} / ${cur['binance_ask']} USDT',
+              'Luno R${fmtPrice(cur['luno_bid'])} / R${fmtPrice(cur['luno_ask'])} · Binance ${fmtPrice(cur['binance_bid'])} / ${fmtPrice(cur['binance_ask'])} USDT',
               style: tabular(const TextStyle(fontSize: 12)),
             ),
             Text(

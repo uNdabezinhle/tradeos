@@ -8,6 +8,8 @@ import '../services/auth_state.dart';
 import '../services/feed_socket.dart';
 import '../theme/tokens.dart';
 import '../widgets/mode_badge.dart';
+import '../theme/format.dart';
+import '../widgets/axis_label.dart';
 
 /// Live view of one bot: streaming price with buy/sell markers and entry
 /// line, equity updated on every tick, a countdown to the next decision and
@@ -310,7 +312,7 @@ class _BotLiveScreenState extends State<BotLiveScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
-                  mid == null ? '—' : mid!.toStringAsFixed(mid! >= 100 ? 2 : 4),
+                  mid == null ? '—' : fmtPrice(mid),
                   style: tabular(TextStyle(
                     fontSize: 30,
                     fontWeight: FontWeight.w800,
@@ -327,7 +329,7 @@ class _BotLiveScreenState extends State<BotLiveScreen> {
               ],
             ),
             if (bid != null && ask != null)
-              Text('Bid ${bid!.toStringAsFixed(2)} · Ask ${ask!.toStringAsFixed(2)}',
+              Text('Bid ${fmtPrice(bid)} · Ask ${fmtPrice(ask)}',
                   style: tabular(const TextStyle(color: TradeosColors.textMuted, fontSize: 12))),
             const Divider(height: 24),
             Wrap(
@@ -336,7 +338,7 @@ class _BotLiveScreenState extends State<BotLiveScreen> {
               children: [
                 _kv('Next decision', status == 'running' ? _countdown() : '—'),
                 _kv('Position', qty > 0 ? qty.toStringAsFixed(6) : 'flat'),
-                if (qty > 0) _kv('Entry', entry.toStringAsFixed(2)),
+                if (qty > 0) _kv('Entry', fmtPrice(entry)),
                 if (unrealised != null)
                   _kv('Unrealised', '${unrealised >= 0 ? '+' : ''}${unrealised.toStringAsFixed(2)}',
                       color: pnlColor(unrealised)),
@@ -420,7 +422,7 @@ class _BotLiveScreenState extends State<BotLiveScreen> {
           topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
           rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
           bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 60)),
+          leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 72, getTitlesWidget: priceAxisLabel)),
         ),
         extraLinesData: ExtraLinesData(horizontalLines: [
           if (entry > 0 && qty > 0)
@@ -460,7 +462,7 @@ class _BotLiveScreenState extends State<BotLiveScreen> {
           topTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
           rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
           bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
-          leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 60)),
+          leftTitles: AxisTitles(sideTitles: SideTitles(showTitles: true, reservedSize: 72, getTitlesWidget: priceAxisLabel)),
         ),
         lineTouchData: const LineTouchData(enabled: false),
         lineBarsData: [
@@ -481,7 +483,7 @@ class _BotLiveScreenState extends State<BotLiveScreen> {
         ? (e.fill!['side'] == 'buy' ? TradeosColors.profit : TradeosColors.loss)
         : (e.allowed ? TradeosColors.textMuted : TradeosColors.warning);
     final label = e.fill != null
-        ? '${e.fill!['side'].toString().toUpperCase()} ${e.fill!['quantity']} @ ${e.fill!['price']}'
+        ? '${e.fill!['side'].toString().toUpperCase()} ${e.fill!['quantity']} @ ${fmtPrice(e.fill!['price'])}'
         : (e.allowed ? e.intent.replaceAll('_', ' ').toUpperCase() : 'BLOCKED BY RISK');
     final time = '${e.at.hour.toString().padLeft(2, '0')}:${e.at.minute.toString().padLeft(2, '0')}'
         ':${e.at.second.toString().padLeft(2, '0')}';
