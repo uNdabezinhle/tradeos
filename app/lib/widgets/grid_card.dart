@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/tokens.dart';
+import '../theme/format.dart';
 
 /// Grid bot status: the lines, which ones hold a lot, completed round trips.
 class GridCard extends StatelessWidget {
@@ -63,7 +64,7 @@ class GridCard extends StatelessWidget {
               ]),
             ),
           const SizedBox(height: 6),
-          Text('Last price ${grid['last_mark']} · range ${grid['lower']}–${grid['upper']}',
+          Text('Last price ${fmtPrice(grid['last_mark'])} · range ${fmtPrice(grid['lower'])}–${fmtPrice(grid['upper'])}',
               style: tabular(const TextStyle(fontSize: 12, color: TradeosColors.textMuted))),
         ]),
       ),

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import 'create_bot_wizard.dart';
+import '../theme/format.dart';
 
 const _sectionLabels = {
   'long_entry': 'Buy (long entry) when',
@@ -558,7 +559,7 @@ class _StrategyEditorScreenState extends State<StrategyEditorScreen> {
               child: Text(
                 'Return ${metrics['total_return_pct']}% · trades ${metrics['trades']} · '
                 'win rate ${metrics['win_rate_pct']}% · max drawdown ${metrics['max_drawdown_pct']}% · '
-                'fees ${metrics['fees_paid']}\n${backtest?['disclaimer'] ?? 'Simulated; past results don\'t guarantee future profit.'}',
+                'fees ${fmt2(metrics['fees_paid'])}\n${backtest?['disclaimer'] ?? 'Simulated; past results don\'t guarantee future profit.'}',
                 style: tabular(const TextStyle(fontSize: 13)),
               ),
             ),

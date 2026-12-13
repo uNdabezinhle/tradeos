@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import '../theme/format.dart';
 
 /// Add funds (Paystack, ZAR → USDT) and withdraw to a bank account.
 class FundingCard extends StatefulWidget {
@@ -82,7 +83,7 @@ class _FundingCardState extends State<FundingCard> {
     final amount = await _ask(
       'Add funds',
       'Amount in rand (ZAR)',
-      helper: 'R${limits['min_deposit_zar']}–R${limits['max_deposit_zar']}. '
+      helper: 'R${fmt2(limits['min_deposit_zar'])}–R${fmt2(limits['max_deposit_zar'])}. '
           'Credited as USDT at R${rates['deposit'] ?? '—'} per USDT.',
     );
     if (amount == null || !mounted) return;
@@ -93,7 +94,7 @@ class _FundingCardState extends State<FundingCard> {
       await launchUrl(url, mode: LaunchMode.externalApplication);
       final dep = Map<String, dynamic>.from(r['deposit'] as Map);
       return 'Complete the payment, then tap "Check payment". '
-          'You will receive ${dep['amount_usdt']} USDT.';
+          'You will receive ${fmt2(dep['amount_usdt'])} USDT.';
     });
   }
 
@@ -102,7 +103,7 @@ class _FundingCardState extends State<FundingCard> {
     await _run(() async {
       final d = await portfolio.verifyDeposit(reference);
       return d['status'] == 'credited'
-          ? 'Credited ${d['amount_usdt']} USDT.'
+          ? 'Credited ${fmt2(d['amount_usdt'])} USDT.'
           : 'Payment not confirmed yet (${d['status']}).';
     });
   }
@@ -177,8 +178,8 @@ class _FundingCardState extends State<FundingCard> {
       'Withdraw to ${m['bank_name']} ••${m['account_last4']}',
       'Amount in USDT',
       helper: 'Paid at R${rates['withdrawal'] ?? '—'} per USDT after review. '
-          'Minimum ${limits['min_withdrawal_usdt']} USDT, '
-          'up to ${limits['max_withdrawal_usdt_per_day']} USDT a day.',
+          'Minimum ${fmt2(limits['min_withdrawal_usdt'])} USDT, '
+          'up to ${fmt2(limits['max_withdrawal_usdt_per_day'])} USDT a day.',
     );
     if (amount == null || !mounted) return;
     final portfolio = context.read<PortfolioState>();
@@ -257,7 +258,7 @@ class _FundingCardState extends State<FundingCard> {
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text('Top-up R${d['amount_zar']} → ${d['amount_usdt']} USDT',
+              title: Text('Top-up R${fmt2(d['amount_zar'])} → ${fmt2(d['amount_usdt'])} USDT',
                   style: tabular(const TextStyle(fontSize: 13))),
               subtitle: Text('${d['status']}${(d['failure'] ?? '').toString().isEmpty ? '' : ' · ${d['failure']}'}'),
               trailing: d['status'] == 'pending'
@@ -271,7 +272,7 @@ class _FundingCardState extends State<FundingCard> {
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
-              title: Text('Withdraw ${w['amount_usdt']} USDT → R${w['amount_zar']}',
+              title: Text('Withdraw ${fmt2(w['amount_usdt'])} USDT → R${fmt2(w['amount_zar'])}',
                   style: tabular(const TextStyle(fontSize: 13))),
               subtitle: Text('${w['status']} · ••${w['account_last4']}'
                   '${(w['note'] ?? '').toString().isEmpty ? '' : ' · ${w['note']}'}'),

@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
+import '../theme/format.dart';
 
 /// SARS tax-year summary of live trading, with a CSV export.
 class TaxReportScreen extends StatefulWidget {
@@ -125,9 +126,9 @@ class _TaxReportScreenState extends State<TaxReportScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('Spot crypto · ${spot['disposals']} disposals · FIFO',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
-                  _row('Proceeds', '${spot['proceeds']}'),
-                  _row('Base cost', '${spot['base_cost']}'),
-                  _row('Net gain', '${spot['net_gain']}', strong: true),
+                  _row('Proceeds', fmt2(spot['proceeds'])),
+                  _row('Base cost', fmt2(spot['base_cost'])),
+                  _row('Net gain', fmt2(spot['net_gain']), strong: true),
                   const Divider(),
                   Text('Futures / CFDs · ${deriv['closing_trades']} closing trades',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
@@ -148,11 +149,11 @@ class _TaxReportScreenState extends State<TaxReportScreen> {
                   Text('${cap['label']}', style: const TextStyle(fontWeight: FontWeight.w700)),
                   _row('Annual exclusion', '${cap['annual_exclusion']}'),
                   _row('After exclusion', '${cap['after_exclusion']}'),
-                  _row('Added to taxable income (40%)', '${cap['taxable_amount']}', strong: true),
+                  _row('Added to taxable income (40%)', fmt2(cap['taxable_amount']), strong: true),
                   Text('${cap['note']}', style: const TextStyle(fontSize: 11, color: TradeosColors.textMuted)),
                   const Divider(),
                   Text('${rev['label']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                  _row('Added to taxable income', '${rev['taxable_amount']}', strong: true),
+                  _row('Added to taxable income', fmt2(rev['taxable_amount']), strong: true),
                   Text('${rev['note']}', style: const TextStyle(fontSize: 11, color: TradeosColors.textMuted)),
                 ]),
               ),

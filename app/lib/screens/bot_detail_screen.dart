@@ -12,6 +12,7 @@ import '../widgets/webhook_card.dart';
 import '../widgets/mode_badge.dart';
 import 'bot_analytics_screen.dart';
 import 'bot_live_screen.dart';
+import '../theme/format.dart';
 
 class BotDetailScreen extends StatefulWidget {
   const BotDetailScreen({super.key, required this.botId, this.initial});
@@ -367,13 +368,13 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                               style: const TextStyle(color: TradeosColors.textMuted)),
                           const SizedBox(height: 8),
                           Text(
-                            'Allocation ${b['allocation']} · Equity ${b['equity']}',
+                            'Allocation ${fmt2(b['allocation'])} · Equity ${fmt2(b['equity'])}',
                             style: tabular(const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                           ),
                           const SizedBox(height: 4),
                           Text(
                             '${_direction(b)} · Position ${b['position_quantity']} · '
-                            'Realised ${b['realised_pnl']}',
+                            'Realised ${fmt2(b['realised_pnl'])}',
                             style: tabular(const TextStyle(color: TradeosColors.textMuted)),
                           ),
                           if (b['allow_short'] == true || '${b['leverage']}' != '1.00')
@@ -589,7 +590,7 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                           ],
                         ),
                         subtitle: Text(
-                          '${t['signal_reason']}\n${t['quantity']} @ ${t['price']}  fee ${t['fee']}',
+                          '${t['signal_reason']}\n${t['quantity']} @ ${fmtPrice(t['price'])}  fee ${fmt2(t['fee'])}',
                           style: const TextStyle(fontSize: 12, color: TradeosColors.textMuted),
                         ),
                         isThreeLine: true,

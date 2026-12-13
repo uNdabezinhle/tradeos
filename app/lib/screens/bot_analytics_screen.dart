@@ -6,6 +6,8 @@ import '../services/portfolio_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/mode_badge.dart';
 import '../widgets/pnl_text.dart';
+import '../theme/format.dart';
+import '../widgets/axis_label.dart';
 
 /// Per-bot analytics dashboard: KPIs, equity & drawdown, daily P&L, trade
 /// statistics, position/risk usage and risk-rejection breakdown.
@@ -25,7 +27,7 @@ double _num(dynamic v) => double.tryParse('${v ?? ''}') ?? 0;
 
 String _fmt(dynamic v, {String suffix = '', String empty = '—'}) {
   if (v == null || '$v'.isEmpty) return empty;
-  return '$v$suffix';
+  return '${fmt2(v)}$suffix';
 }
 
 class _BotAnalyticsScreenState extends State<BotAnalyticsScreen> {
@@ -162,7 +164,8 @@ class _BotAnalyticsScreenState extends State<BotAnalyticsScreen> {
                     rightTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
                     bottomTitles: AxisTitles(sideTitles: SideTitles(showTitles: false)),
                     leftTitles: AxisTitles(
-                      sideTitles: SideTitles(showTitles: true, reservedSize: 52),
+                      sideTitles: SideTitles(
+                          showTitles: true, reservedSize: 72, getTitlesWidget: priceAxisLabel),
                     ),
                   ),
                   lineBarsData: [

@@ -10,6 +10,7 @@ import '../widgets/mode_badge.dart';
 import '../widgets/pnl_text.dart';
 import 'optimizer_screen.dart';
 import 'strategy_builder_screen.dart';
+import '../theme/format.dart';
 
 class BacktestScreen extends StatefulWidget {
   const BacktestScreen({super.key});
@@ -424,7 +425,7 @@ class _BacktestScreenState extends State<BacktestScreen> {
                     _row('Max drawdown', '${metrics?['max_drawdown_pct']}%'),
                     _row('Win rate', '${metrics?['win_rate_pct']}%'),
                     _row('Trades', '${metrics?['trades']}'),
-                    _row('Fees paid', '${metrics?['fees_paid']}'),
+                    _row('Fees paid', fmt2(metrics?['fees_paid'])),
                   ],
                 ),
               ),
