@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>TRADΞOS</title>
+  <defs><linearGradient id="g" x1="0" y1="71.7" x2="0" y2="440.3" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#8AB4FF"/><stop offset="1" stop-color="#5B8DEF"/>
+  </linearGradient></defs>
+  <rect width="512" height="512" rx="112.6" fill="#0B0F14"/>
+  <rect x="71.7" y="71.7" width="368.6" height="81.1" rx="11.4" fill="url(#g)"/>
+  <rect x="141.7" y="215.4" width="228.6" height="81.1" rx="11.4" fill="url(#g)"/>
+  <rect x="71.7" y="359.2" width="368.6" height="81.1" rx="11.4" fill="url(#g)"/>
+</svg>
