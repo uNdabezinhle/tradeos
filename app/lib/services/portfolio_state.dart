@@ -119,6 +119,29 @@ class PortfolioState extends ChangeNotifier {
     return presets;
   }
 
+  /// Search a venue's full market list (`GET /markets/?venue=&q=&category=`). Not cached.
+  Future<Map<String, dynamic>> searchMarkets(String venue,
+      {String q = '', String category = '', int limit = 100}) async {
+    final params = <String, String>{
+      'venue': venue,
+      if (q.isNotEmpty) 'q': q,
+      if (category.isNotEmpty) 'category': category,
+      'limit': '$limit',
+    };
+    final query = params.entries
+        .map((e) => '${e.key}=${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+    final raw = await api.get('/api/v1/markets/?$query');
+    return Map<String, dynamic>.from(raw as Map);
+  }
+
+  /// Refresh a venue's full list now (MetaTrader / Alpaca use your own key).
+  Future<Map<String, dynamic>> refreshMarkets(String venue) async {
+    final raw = await api.post('/api/v1/markets/sync/', body: {'venue': venue});
+    _marketsCache.remove(venue);
+    return raw is Map ? Map<String, dynamic>.from(raw) : <String, dynamic>{};
+  }
+
   /// Curated trading pairs for a venue (`GET /markets/?venue=`), cached per session.
   Future<Map<String, dynamic>> markets(String venue, {bool force = false}) async {
     if (!force && _marketsCache.containsKey(venue)) return _marketsCache[venue]!;

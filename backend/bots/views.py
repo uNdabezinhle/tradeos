@@ -489,16 +489,18 @@ def strategies_list(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def markets_list(request):
-    """Curated trading pairs for a venue, with live availability where checkable.
+    """Markets for a venue: the curated "Popular" list plus a search over the
+    venue's full market list (brokers.VenueMarket).
 
-    ``GET /api/v1/markets/?venue=binance`` →
-    ``{"venue", "label", "checked", "markets": [{symbol, base, quote, name,
-    category, available}], "venues": [...]}``
+    Query: venue, q (search symbol/name), category, limit (≤200).
+    Without q/category: ``markets`` is the popular list. With them: matches
+    from the full list (popular first), ``total`` = all matches.
 
-    ``available`` is True/False when the venue's public market list could be
-    read (cached for an hour), or None when it can't be checked (no public
-    listing, or the venue is unreachable).
+    ``full`` describes the full list: status ok | syncing | needs_key |
+    unsupported | failed, count, synced_at, detail, refreshable.
+    ``available`` on a row is True/False when the venue's list is known, else None.
     """
+    from brokers.market_sync import PUBLIC_VENUES, USER_VENUES
     from brokers.markets import (
         CATALOGUE,
         LEVERAGE_VENUES,
@@ -507,6 +509,7 @@ def markets_list(request):
         VENUE_LABELS,
         markets_for,
     )
+    from brokers.models import MarketSync, VenueMarket
 
     venue = request.query_params.get("venue", "paper")
     if venue not in CATALOGUE:
@@ -514,12 +517,92 @@ def markets_list(request):
             {"detail": f"Unknown venue '{venue}'.", "venues": sorted(CATALOGUE)},
             status=status.HTTP_400_BAD_REQUEST,
         )
-    listed = _venue_listed_symbols(venue)
-    markets = []
-    for m in markets_for(venue):
+    q = (request.query_params.get("q") or "").strip()[:40]
+    category = (request.query_params.get("category") or "").strip()[:48]
+    try:
+        limit = max(1, min(200, int(request.query_params.get("limit") or 100)))
+    except ValueError:
+        limit = 100
+
+    owner = request.user if venue in USER_VENUES else None
+    full_qs = VenueMarket.objects.filter(venue=venue, owner=owner)
+    sync = MarketSync.objects.filter(venue=venue, owner=owner).first()
+    has_full = bool(sync and sync.ok and sync.count)
+
+    if venue in PUBLIC_VENUES:
+        if not has_full:
+            _kick_public_sync(venue)
+            full_status = "failed" if sync and not sync.ok else "syncing"
+        else:
+            full_status = "ok"
+    elif venue in USER_VENUES:
+        from accounts.models import VenueCredential
+
+        has_key = VenueCredential.objects.filter(user=request.user, venue=venue).exists()
+        full_status = ("ok" if has_full else "failed" if sync and not sync.ok
+                       else "syncing" if has_key else "needs_key")
+    else:
+        full_status = "unsupported"
+
+    curated = markets_for(venue)
+    curated_symbols = {m.symbol for m in curated}
+    if has_full:
+        listed = set(full_qs.values_list("symbol", flat=True))
+        if venue == "metatrader":
+            # curated MetaTrader rows map to broker names (US30, USOIL …)
+            raw = set(full_qs.values_list("venue_symbol", flat=True))
+            listed |= {m.symbol for m in curated
+                       if (m.venue_symbol or m.symbol.replace("/", "")) in raw}
+    else:
+        listed = _venue_listed_symbols(venue)
+
+    def popular_row(m):
         row = m.as_dict()
+        row["popular"] = True
         row["available"] = None if listed is None else m.symbol in listed
-        markets.append(row)
+        return row
+
+    if not q and not category:
+        rows = [popular_row(m) for m in curated]
+        total = len(rows)
+    else:
+        from django.db.models import Q
+
+        qn = q.upper().replace(" ", "")
+        def matches(m):
+            if category and m.category != category:
+                return False
+            if not q:
+                return True
+            return (qn in m.symbol.replace("/", "") or q.lower() in m.name.lower()
+                    or q.lower() in m.category.lower())
+        rows = [popular_row(m) for m in curated if matches(m)]
+        qs = full_qs.exclude(symbol__in=curated_symbols)
+        if category:
+            qs = qs.filter(category=category)
+        if q:
+            qs = qs.filter(Q(symbol__icontains=q.replace(" ", "")) | Q(base__iexact=qn)
+                           | Q(name__icontains=q) | Q(venue_symbol__icontains=qn))
+        total = len(rows) + qs.count()
+        # Exact base matches first, then shorter symbols
+        found = sorted(qs[:2000], key=lambda m: (m.base != qn, not m.symbol.startswith(qn),
+                                                  len(m.symbol), m.symbol))
+        for m in found[: max(0, limit - len(rows))]:
+            row = m.as_dict()
+            row["popular"] = False
+            row["available"] = True
+            rows.append(row)
+        rows = rows[:limit]
+
+    from django.db.models import Count
+
+    categories = []
+    if has_full:
+        cats = dict(full_qs.values_list("category").annotate(n=Count("id")))
+        for m in curated:  # popular rows may use their own categories
+            cats.setdefault(m.category, 0)
+        categories = [{"name": k, "count": v} for k, v in
+                      sorted(cats.items(), key=lambda kv: (-kv[1], kv[0])) if k]
     return Response(
         {
             "venue": venue,
@@ -527,10 +610,59 @@ def markets_list(request):
             "checked": listed is not None,
             "supports_short": venue in SHORT_VENUES,
             "max_leverage": MAX_LEVERAGE if venue in LEVERAGE_VENUES else 1,
-            "markets": markets,
+            "markets": rows,
+            "total": total,
+            "categories": categories,
+            "full": {
+                "status": full_status,
+                "count": sync.count if has_full else 0,
+                "synced_at": sync.synced_at if sync else None,
+                "detail": sync.detail if sync else "",
+                "refreshable": venue in USER_VENUES or venue in PUBLIC_VENUES,
+            },
             "venues": [{"key": k, "label": VENUE_LABELS.get(k, k)} for k in CATALOGUE],
         }
     )
+
+
+def _kick_public_sync(venue: str) -> None:
+    """Start a background refresh of a public venue's list (at most every 10 min)."""
+    from django.core.cache import cache
+
+    if not cache.add(f"market-sync-kick:{venue}", 1, 600):
+        return
+    from bots.tasks import sync_markets_task
+
+    try:
+        sync_markets_task.delay(venue)
+    except Exception:  # broker down: the daily task will catch up
+        cache.delete(f"market-sync-kick:{venue}")
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def markets_sync(request):
+    """Refresh a venue's full list now. MetaTrader/Alpaca use the caller's key;
+    public venues refresh in the background (at most every 10 minutes)."""
+    from brokers.market_sync import PUBLIC_VENUES, USER_VENUES, SyncError, sync_for_user
+
+    venue = str(request.data.get("venue") or "").lower()
+    if venue in USER_VENUES:
+        from django.core.cache import cache
+
+        if not cache.add(f"market-sync-user:{request.user.id}:{venue}", 1, 60):
+            return Response({"detail": "Refreshed less than a minute ago."},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS)
+        try:
+            return Response(sync_for_user(request.user, venue))
+        except SyncError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    if venue in PUBLIC_VENUES:
+        _kick_public_sync(venue)
+        return Response({"detail": "Refreshing in the background."},
+                        status=status.HTTP_202_ACCEPTED)
+    return Response({"detail": "This venue has no full market list."},
+                    status=status.HTTP_400_BAD_REQUEST)
 
 
 def _venue_listed_symbols(venue: str) -> set[str] | None:

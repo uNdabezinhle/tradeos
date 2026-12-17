@@ -58,4 +58,9 @@ app.conf.beat_schedule = {
         "task": "bots.tasks.check_ledger_balance",
         "schedule": 600.0,
     },
+    "sync-venue-markets": {
+        # Full market lists for Binance, Binance futures, Luno and paper
+        "task": "bots.tasks.sync_markets_task",
+        "schedule": 43200.0,
+    },
 }

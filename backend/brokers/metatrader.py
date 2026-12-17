@@ -51,7 +51,13 @@ def to_mt_symbol(symbol: str, suffix: str = "") -> str:
     from brokers.markets import find_market
 
     m = find_market(symbol, "metatrader")
-    raw = m.venue_symbol if m and m.venue_symbol else symbol.replace("/", "").upper()
+    base, _, quote = symbol.upper().partition("/")
+    if m and m.venue_symbol:
+        raw = m.venue_symbol
+    elif quote == "CFD":
+        raw = base  # broker symbol kept as-is by the full market list (GER40/CFD -> GER40)
+    else:
+        raw = symbol.replace("/", "").upper()
     return f"{raw}{suffix or ''}"
 
 
