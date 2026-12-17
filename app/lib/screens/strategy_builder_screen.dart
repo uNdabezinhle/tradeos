@@ -559,7 +559,7 @@ class _StrategyEditorScreenState extends State<StrategyEditorScreen> {
               child: Text(
                 'Return ${metrics['total_return_pct']}% · trades ${metrics['trades']} · '
                 'win rate ${metrics['win_rate_pct']}% · max drawdown ${metrics['max_drawdown_pct']}% · '
-                'fees ${fmt2(metrics['fees_paid'])}\n${backtest?['disclaimer'] ?? 'Simulated; past results don\'t guarantee future profit.'}',
+                'fees ${fmtAmount(metrics['fees_paid'])}\n${backtest?['disclaimer'] ?? 'Simulated; past results don\'t guarantee future profit.'}',
                 style: tabular(const TextStyle(fontSize: 13)),
               ),
             ),

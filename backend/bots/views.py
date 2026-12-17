@@ -318,7 +318,9 @@ class BotViewSet(viewsets.ModelViewSet):
     def duplicate(self, request, pk=None):
         """New draft bot with the same configuration (always shadow, zero allocation).
 
-        Optional body overrides: name, symbol, interval, strategy_params.
+        Optional body overrides: name, venue, symbol, interval, strategy_params.
+        Copying to another venue keeps the symbol unless one is given; the bot
+        serializer rejects a symbol that venue doesn't list.
         """
         source = self.get_object()
         from marketplace.services import strategy_hidden
@@ -331,7 +333,7 @@ class BotViewSet(viewsets.ModelViewSet):
             )
         data = {
             "name": request.data.get("name") or f"{source.name} (copy)"[:128],
-            "venue": source.venue,
+            "venue": (request.data.get("venue") or source.venue).lower(),
             "symbol": request.data.get("symbol") or source.symbol,
             "interval": request.data.get("interval") or source.interval,
             "strategy_key": source.strategy_key,
@@ -344,6 +346,11 @@ class BotViewSet(viewsets.ModelViewSet):
             "allow_short": source.allow_short,
             "leverage": source.leverage,
             "max_hold_minutes": source.max_hold_minutes,
+            "trailing_stop_pct": source.trailing_stop_pct,
+            "breakeven_trigger_pct": source.breakeven_trigger_pct,
+            "take_profit_ladder": source.take_profit_ladder,
+            "news_pause_minutes": source.news_pause_minutes,
+            "news_pause_regions": source.news_pause_regions,
             # A copy never inherits live mode
             "execution_mode": Bot.ExecutionMode.SHADOW,
         }
@@ -355,7 +362,8 @@ class BotViewSet(viewsets.ModelViewSet):
             bot.source_listing_id = source.source_listing_id
             bot.commission_pct = source.commission_pct
             bot.save(update_fields=["source_listing", "commission_pct"])
-        self._audit(bot, "bot.duplicated", {"source_bot_id": str(source.id)})
+        self._audit(bot, "bot.duplicated",
+                    {"source_bot_id": str(source.id), "venue": bot.venue})
         return Response(BotSerializer(bot, context={"request": request}).data, status=201)
 
     @action(detail=True, methods=["get"], url_path="risk-rejections")

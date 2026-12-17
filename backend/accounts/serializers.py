@@ -112,8 +112,14 @@ class VenueCredentialSerializer(serializers.ModelSerializer):
             "is_read_only",
             "last_used_at",
             "created_at",
+            "last_tested_at",
+            "last_test_ok",
+            "last_test_detail",
+            "can_trade",
+            "can_withdraw",
         )
-        read_only_fields = ("id", "key_hint", "last_used_at", "created_at")
+        read_only_fields = ("id", "key_hint", "last_used_at", "created_at", "last_tested_at",
+                            "last_test_ok", "last_test_detail", "can_trade", "can_withdraw")
 
     def validate(self, attrs):
         attrs["venue"] = attrs.get("venue", "").lower()

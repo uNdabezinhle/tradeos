@@ -228,6 +228,11 @@ class AuthState extends ChangeNotifier {
   Future<void> logout() async {
     if (isKeycloakSession) {
       await oidc?.logout(api.refreshToken);
+    } else if (api.accessToken != null) {
+      // End this device's session on the server (Settings → signed-in devices)
+      try {
+        await api.post('/api/v1/auth/logout/');
+      } catch (_) {}
     }
     provider = 'legacy';
     api.refreshOverride = null;

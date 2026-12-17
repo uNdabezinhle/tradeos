@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/portfolio_state.dart';
+import '../services/preferences_state.dart';
 import '../theme/tokens.dart';
 import '../widgets/market_picker.dart';
 import '../widgets/preset_picker.dart';
@@ -96,10 +97,26 @@ class _CreateBotWizardState extends State<CreateBotWizard> {
       if (setup != null) {
         _applyPreset(setup);
         setState(() => presetKey = null);
+      } else if (widget.customStrategy == null) {
+        _applyPreferences();
       }
       final p = context.read<PortfolioState>();
       if (p.strategies.isEmpty) p.refresh();
       p.loadPresets().catchError((_) => <Map<String, dynamic>>[]);
+    });
+  }
+
+  /// New bots start from Settings → Trading preferences.
+  void _applyPreferences() {
+    final prefs = context.read<PreferencesState>();
+    if (!prefs.loaded) return;
+    setState(() {
+      venue = prefs.defaultVenue;
+      symbol = _defaultSymbol[venue] ?? symbol;
+      interval = prefs.defaultInterval;
+      allocAmount = prefs.defaultAllocation;
+      if (prefs.defaultStopLoss.isNotEmpty) stopLoss = prefs.defaultStopLoss;
+      takeProfit = prefs.defaultTakeProfit;
     });
   }
 

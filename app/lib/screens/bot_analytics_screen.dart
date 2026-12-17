@@ -27,7 +27,7 @@ double _num(dynamic v) => double.tryParse('${v ?? ''}') ?? 0;
 
 String _fmt(dynamic v, {String suffix = '', String empty = '—'}) {
   if (v == null || '$v'.isEmpty) return empty;
-  return '${fmt2(v)}$suffix';
+  return '${fmtAmount(v)}$suffix';
 }
 
 class _BotAnalyticsScreenState extends State<BotAnalyticsScreen> {

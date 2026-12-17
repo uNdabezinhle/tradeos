@@ -255,33 +255,106 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
     );
   }
 
+  static const _venueNames = {
+    'paper': 'Paper (real prices, simulated fills)',
+    'binance': 'Binance spot',
+    'binance_futures': 'Binance futures',
+    'metatrader': 'MetaTrader 4/5',
+    'luno': 'Luno',
+    'alpaca': 'Alpaca',
+    'ibkr': 'Interactive Brokers',
+  };
+
+  /// Copy this bot's setup into a new draft bot, on the same or another venue.
   Future<void> _duplicate(Map<String, dynamic> b) async {
-    final ctrl = TextEditingController(text: '${b['name'] ?? 'Bot'} (copy)');
-    final name = await showDialog<String>(
+    final portfolio = context.read<PortfolioState>();
+    final nameCtrl = TextEditingController(text: '${b['name'] ?? 'Bot'} (copy)');
+    String venue = '${b['venue'] ?? 'paper'}';
+    String symbol = '${b['symbol'] ?? ''}';
+    List<String> symbols = [symbol];
+    bool loadingMarkets = false;
+
+    Future<void> loadMarkets(StateSetter set) async {
+      set(() => loadingMarkets = true);
+      try {
+        final m = await portfolio.markets(venue);
+        final list = (m['markets'] as List? ?? [])
+            .map((e) => '${(e as Map)['symbol']}')
+            .toList();
+        set(() {
+          symbols = list.isEmpty ? [symbol] : list;
+          if (!symbols.contains(symbol)) symbol = symbols.first;
+        });
+      } catch (_) {
+        set(() => symbols = [symbol]);
+      } finally {
+        set(() => loadingMarkets = false);
+      }
+    }
+
+    final go = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Duplicate bot'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Copies the strategy, parameters and risk settings into a new draft '
-              'shadow bot with no allocation.',
-              style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('Copy bot'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Copies the strategy, parameters and risk settings into a new draft '
+                'shadow bot with no allocation. Pick another venue to run the same setup '
+                'there.',
+                style: TextStyle(color: TradeosColors.textMuted, fontSize: 12),
+              ),
+              TextField(
+                  controller: nameCtrl, decoration: const InputDecoration(labelText: 'Name')),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: _venueNames.containsKey(venue) ? venue : 'paper',
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Venue'),
+                items: [
+                  for (final e in _venueNames.entries)
+                    DropdownMenuItem(value: e.key, child: Text(e.value)),
+                ],
+                onChanged: (v) {
+                  set(() => venue = v ?? venue);
+                  loadMarkets(set);
+                },
+              ),
+              const SizedBox(height: 8),
+              loadingMarkets
+                  ? const LinearProgressIndicator()
+                  : DropdownButtonFormField<String>(
+                      value: symbols.contains(symbol) ? symbol : symbols.first,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Market'),
+                      items: [
+                        for (final s in symbols) DropdownMenuItem(value: s, child: Text(s)),
+                      ],
+                      onChanged: (v) => set(() => symbol = v ?? symbol),
+                    ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: loadingMarkets ? null : () => Navigator.pop(ctx, true),
+              child: const Text('Copy'),
             ),
-            TextField(controller: ctrl, decoration: const InputDecoration(labelText: 'Name')),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Duplicate')),
-        ],
       ),
     );
-    if (name == null || !mounted) return;
+    if (go != true || !mounted) return;
     try {
-      final copy = await context.read<PortfolioState>().duplicateBot(widget.botId, name: name);
+      final copy = await portfolio.duplicateBot(
+        widget.botId,
+        name: nameCtrl.text.trim(),
+        venue: venue,
+        symbol: symbol,
+      );
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
@@ -326,7 +399,7 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
               if (v == 'duplicate') _duplicate(b);
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'duplicate', child: Text('Duplicate bot')),
+              PopupMenuItem(value: 'duplicate', child: Text('Copy bot / run on another venue')),
             ],
           ),
           Padding(
@@ -368,13 +441,13 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                               style: const TextStyle(color: TradeosColors.textMuted)),
                           const SizedBox(height: 8),
                           Text(
-                            'Allocation ${fmt2(b['allocation'])} · Equity ${fmt2(b['equity'])}',
+                            'Allocation ${fmtAmount(b['allocation'])} · Equity ${fmtAmount(b['equity'])}',
                             style: tabular(const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                           ),
                           const SizedBox(height: 4),
                           Text(
                             '${_direction(b)} · Position ${b['position_quantity']} · '
-                            'Realised ${fmt2(b['realised_pnl'])}',
+                            'Realised ${fmtAmount(b['realised_pnl'])}',
                             style: tabular(const TextStyle(color: TradeosColors.textMuted)),
                           ),
                           if (b['allow_short'] == true || '${b['leverage']}' != '1.00')
@@ -590,7 +663,7 @@ class _BotDetailScreenState extends State<BotDetailScreen> {
                           ],
                         ),
                         subtitle: Text(
-                          '${t['signal_reason']}\n${t['quantity']} @ ${fmtPrice(t['price'])}  fee ${fmt2(t['fee'])}',
+                          '${t['signal_reason']}\n${t['quantity']} @ ${fmtPrice(t['price'])}  fee ${fmtAmount(t['fee'])}',
                           style: const TextStyle(fontSize: 12, color: TradeosColors.textMuted),
                         ),
                         isThreeLine: true,

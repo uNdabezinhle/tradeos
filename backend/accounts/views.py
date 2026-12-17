@@ -7,6 +7,8 @@ from django.db import transaction
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework_simplejwt.exceptions import InvalidToken
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
@@ -58,16 +60,34 @@ class AuthConfigView(APIView):
         )
 
 
+class _SessionAwareRefreshSerializer(TokenRefreshSerializer):
+    """Refuses refresh tokens whose device session was signed out."""
+
+    def validate(self, attrs):
+        from accounts.sessions import SID_CLAIM, is_revoked, touch
+
+        sid = RefreshToken(attrs["refresh"]).get(SID_CLAIM)
+        if is_revoked(sid):
+            raise InvalidToken("This device was signed out.")
+        data = super().validate(attrs)
+        touch(sid, self.context.get("request"))
+        return data
+
+
 class LegacyTokenRefreshView(TokenRefreshView):
+    serializer_class = _SessionAwareRefreshSerializer
+
     def post(self, request, *args, **kwargs):
         return _legacy_disabled() or super().post(request, *args, **kwargs)
 
 
-def _tokens_for(user) -> dict:
-    refresh = RefreshToken.for_user(user)
+def _tokens_for(user, request=None) -> dict:
+    from accounts.sessions import tokens_for
+
+    t = tokens_for(user, request)
     return {
-        "access": str(refresh.access_token),
-        "refresh": str(refresh),
+        "access": str(t["access"]),
+        "refresh": str(t["refresh"]),
         "user": UserSerializer(user).data,
     }
 
@@ -96,9 +116,22 @@ class LoginView(APIView):
     def post(self, request):
         if (gone := _legacy_disabled()) is not None:
             return gone
+        from accounts.models import User
+        from accounts.sessions import record_login
+
         ser = LoginSerializer(data=request.data, context={"request": request})
-        ser.is_valid(raise_exception=True)
-        return Response(_tokens_for(ser.validated_data["user"]))
+        if not ser.is_valid():
+            errors = ser.errors
+            email = str(request.data.get("email") or "").lower()
+            who = User.objects.filter(email=email).first() if email else None
+            if who is not None:
+                needs_code = "totp" in errors and not request.data.get("totp")
+                record_login(request, user=who, success=False,
+                             reason="2fa_code_requested" if needs_code else "failed")
+            return Response(errors, status=status.HTTP_400_BAD_REQUEST)
+        user = ser.validated_data["user"]
+        record_login(request, user=user, success=True)
+        return Response(_tokens_for(user, request))
 
 
 class MeView(generics.RetrieveUpdateAPIView):
