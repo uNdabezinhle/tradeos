@@ -29,6 +29,11 @@ class Listing(models.Model):
     commission_pct = models.DecimalField(max_digits=5, decimal_places=2)
     # False = copiers can run the strategy but can't see or change its parameters.
     reveal_params = models.BooleanField(default=False)
+    # How copiers pay: free, a one-off price, monthly rent, or a share of profits
+    price_type = models.CharField(max_length=16, default="profit_share", choices=[
+        ("free", "Free"), ("one_off", "One-off price"), ("monthly", "Monthly rent"),
+        ("profit_share", "Share of profits")])
+    price_zar = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PUBLISHED)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -80,3 +85,63 @@ class CommissionCharge(models.Model):
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["creator", "status"]),
                    models.Index(fields=["subscriber", "status"])]
+
+
+class ListingAccess(models.Model):
+    """A buyer's right to copy a paid listing (expires_at None = bought outright)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="accesses")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="listing_accesses")
+    expires_at = models.DateTimeField(null=True, blank=True)
+    last_reference = models.CharField(max_length=64, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "marketplace_listingaccess"
+        constraints = [models.UniqueConstraint(fields=["listing", "user"],
+                                               name="uniq_listing_access")]
+
+    @property
+    def active(self) -> bool:
+        from django.utils import timezone
+
+        return self.expires_at is None or self.expires_at > timezone.now()
+
+
+class ListingReview(models.Model):
+    """1–5 stars from someone who copied or bought the listing."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    listing = models.ForeignKey(Listing, on_delete=models.CASCADE, related_name="reviews")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                             related_name="listing_reviews")
+    rating = models.PositiveSmallIntegerField()
+    comment = models.CharField(max_length=500, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "marketplace_listingreview"
+        ordering = ["-updated_at"]
+        constraints = [models.UniqueConstraint(fields=["listing", "user"],
+                                               name="uniq_listing_review")]
+
+
+class CreatorPayoutAccount(models.Model):
+    """Creator's Paystack subaccount: Paystack pays creators directly from each
+    sale and TRADΞOS keeps its share. TRADΞOS never holds creator money."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                primary_key=True, related_name="creator_payout")
+    subaccount_code = models.CharField(max_length=64)
+    bank_name = models.CharField(max_length=128, blank=True, default="")
+    account_name = models.CharField(max_length=128, blank=True, default="")
+    account_last4 = models.CharField(max_length=4, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "marketplace_creatorpayoutaccount"
+

@@ -258,9 +258,17 @@ class BotSerializer(serializers.ModelSerializer):
             from billing.enforcement import TierLimitError, assert_can_create_bot
 
             try:
-                assert_can_create_bot(user, execution_mode=mode, venue=venue)
+                assert_can_create_bot(user, execution_mode=mode, venue=venue,
+                                      interval=attrs.get("interval", "1h"))
             except TierLimitError as exc:
                 raise serializers.ValidationError({"detail": [str(exc)]}) from exc
+        elif "interval" in attrs and attrs["interval"] != self.instance.interval:
+            from billing.payments import PaymentRequired, assert_interval_allowed
+
+            try:
+                assert_interval_allowed(user, attrs["interval"])
+            except PaymentRequired as exc:
+                raise serializers.ValidationError({"interval": [str(exc)]}) from exc
         return attrs
 
     def _validate_exits(self, attrs):

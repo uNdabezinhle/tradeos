@@ -73,8 +73,113 @@ def track_record(bot: Bot) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ publishing
+PRICE_TYPES = ("free", "one_off", "monthly", "profit_share")
+PAID_TYPES = ("one_off", "monthly")
+MIN_PRICE_ZAR, MAX_PRICE_ZAR = Decimal("10"), Decimal("10000")
+
+
+def validate_pricing(user, price_type: str, price_zar, commission_pct) -> tuple[str, Decimal,
+                                                                                Decimal]:
+    """Returns (price_type, price_zar, commission_pct). Paid listings need the
+    creator's payout account; a listing charges one way only."""
+    price_type = str(price_type or "profit_share")
+    if price_type not in PRICE_TYPES:
+        raise MarketplaceError("Choose free, one-off, monthly or profit share.", "bad_price_type")
+    if price_type in PAID_TYPES:
+        try:
+            price = Decimal(str(price_zar)).quantize(Decimal("0.01"))
+        except Exception as exc:
+            raise MarketplaceError("Enter a price in rand.", "bad_price") from exc
+        if not MIN_PRICE_ZAR <= price <= MAX_PRICE_ZAR:
+            raise MarketplaceError(f"Price must be R{MIN_PRICE_ZAR:.0f}–R{MAX_PRICE_ZAR:.0f}.",
+                                   "bad_price")
+        from marketplace.models import CreatorPayoutAccount
+
+        if not CreatorPayoutAccount.objects.filter(user=user).exists():
+            raise MarketplaceError("Add your payout bank account before setting a price.",
+                                   "payout_account_required")
+        return price_type, price, ZERO
+    if price_type == "free":
+        return price_type, ZERO, ZERO
+    return price_type, ZERO, validate_commission(commission_pct)
+
+
+def has_access(user, listing: Listing) -> bool:
+    if listing.price_type not in PAID_TYPES or listing.owner_id == user.id:
+        return True
+    from marketplace.models import ListingAccess
+
+    acc = ListingAccess.objects.filter(listing=listing, user=user).first()
+    return bool(acc and acc.active)
+
+
+def buy(user, listing: Listing, *, callback_url: str = ""):
+    """Start a Paystack checkout for a paid listing. The creator's subaccount
+    gets the sale minus TRADΞOS's share, paid out by Paystack."""
+    from billing.models import Purchase
+    from billing.payments import PaymentError, start_purchase
+    from marketplace.models import CreatorPayoutAccount
+
+    if listing.price_type not in PAID_TYPES:
+        raise MarketplaceError("This listing isn't sold for a price.", "not_for_sale")
+    if listing.owner_id == user.id:
+        raise MarketplaceError("That's your own listing.", "own_listing")
+    if listing.status != Listing.Status.PUBLISHED:
+        raise MarketplaceError("This listing isn't available any more.", "unavailable")
+    if listing.price_type == "one_off" and has_access(user, listing):
+        raise MarketplaceError("You already own this strategy.", "already_owned")
+    payout = CreatorPayoutAccount.objects.filter(user=listing.owner).first()
+    if payout is None:
+        raise MarketplaceError("The creator can't take payments right now.", "creator_no_payout")
+    label = (f"“{listing.title}”" + (" · 30 days" if listing.price_type == "monthly" else ""))
+    try:
+        return start_purchase(
+            user, Purchase.Kind.LISTING,
+            item={"listing_id": str(listing.id), "price_type": listing.price_type},
+            amount_zar=listing.price_zar, description=label[:160],
+            subaccount=payout.subaccount_code, platform_share_pct=platform_share(),
+            callback_url=callback_url,
+        )
+    except PaymentError as exc:
+        raise MarketplaceError(str(exc), exc.code) from exc
+
+
+def set_payout_account(user, *, account_name: str, bank_code: str,
+                       account_number: str):
+    from billing.providers import paystack_create_subaccount
+    from marketplace.models import CreatorPayoutAccount
+
+    number = "".join(ch for ch in str(account_number or "") if ch.isdigit())
+    name = str(account_name or "").strip()[:128]
+    if not (6 <= len(number) <= 16) or not name or not str(bank_code or "").strip():
+        raise MarketplaceError("Enter the account holder, bank and account number.", "bad_bank")
+    res = paystack_create_subaccount(business_name=name, bank_code=str(bank_code).strip(),
+                                     account_number=number,
+                                     platform_share_pct=float(platform_share()))
+    data = res.get("data") or {}
+    code = data.get("subaccount_code")
+    if not res.get("status") or not code:
+        raise MarketplaceError(str(res.get("message") or "Paystack rejected the account."),
+                               "provider_error")
+    acct, _ = CreatorPayoutAccount.objects.update_or_create(user=user, defaults={
+        "subaccount_code": code, "bank_name": str(data.get("settlement_bank") or "")[:128],
+        "account_name": name, "account_last4": number[-4:],
+    })
+    return acct
+
+
+def can_review(user, listing: Listing) -> bool:
+    if listing.owner_id == user.id:
+        return False
+    from marketplace.models import ListingAccess
+
+    return (Bot.objects.filter(owner=user, source_listing=listing).exists()
+            or ListingAccess.objects.filter(listing=listing, user=user).exists())
+
+
 def publish(user, bot: Bot, *, title: str, description: str, commission_pct,
-            reveal_params: bool) -> Listing:
+            reveal_params: bool, price_type: str = "profit_share",
+            price_zar=0) -> Listing:
     if bot.owner_id != user.id:
         raise MarketplaceError("You can only list your own bots.", "not_owner")
     if hasattr(bot, "competition_entry"):
@@ -100,9 +205,12 @@ def publish(user, bot: Bot, *, title: str, description: str, commission_pct,
     title = (title or "").strip()
     if len(title) < 3:
         raise MarketplaceError("Give the listing a title (3–80 characters).", "bad_title")
+    price_type, price, commission = validate_pricing(user, price_type, price_zar,
+                                                     commission_pct)
     return Listing.objects.create(
         owner=user, bot=bot, title=title[:80], description=(description or "")[:2000],
-        commission_pct=validate_commission(commission_pct), reveal_params=bool(reveal_params),
+        commission_pct=commission, reveal_params=bool(reveal_params),
+        price_type=price_type, price_zar=price,
     )
 
 
@@ -130,9 +238,14 @@ def copy_listing(user, listing: Listing, *, name: str | None = None,
             "You have marketplace commission overdue. Top up your wallet and settle it "
             "before copying another bot.", "commission_overdue",
         )
+    if not has_access(user, listing):
+        what = "Rent" if listing.price_type == "monthly" else "Buy"
+        raise MarketplaceError(f"{what} this strategy first (R{listing.price_zar}).",
+                               "purchase_required")
     src = listing.bot
     try:
-        assert_can_create_bot(user, execution_mode=Bot.ExecutionMode.SHADOW, venue=src.venue)
+        assert_can_create_bot(user, execution_mode=Bot.ExecutionMode.SHADOW, venue=src.venue,
+                              interval=src.interval)
     except TierLimitError as exc:
         raise MarketplaceError(str(exc), "tier_limit") from exc
     with transaction.atomic():

@@ -35,7 +35,10 @@ def paystack_initialize(
     metadata: dict[str, Any],
     callback_url: str = "",
     mock: bool = False,
+    subaccount: str = "",
 ) -> dict[str, Any]:
+    """Open a checkout. ``subaccount`` splits the payment: Paystack settles the
+    creator's part straight to them and keeps the main account's share."""
     secret = paystack_secret()
     if mock or (not secret and (settings.DEBUG or getattr(settings, "TESTING", False))):
         # Deterministic sandbox mock for local E2E without network
@@ -65,6 +68,9 @@ def paystack_initialize(
     }
     if callback_url:
         payload["callback_url"] = callback_url
+    if subaccount:
+        payload["subaccount"] = subaccount
+        payload["bearer"] = "subaccount"  # Paystack's fee comes out of the creator's part
     try:
         resp = httpx.post(
             "https://api.paystack.co/transaction/initialize",
@@ -200,3 +206,33 @@ def paystack_transfer(*, amount_cents: int, recipient_code: str, reference: str,
         "source": "balance", "amount": amount_cents, "recipient": recipient_code,
         "reference": reference, "reason": reason[:100], "currency": "ZAR",
     })
+
+
+def paystack_charge_authorization(*, email: str, amount_kobo: int, authorization_code: str,
+                                  reference: str, metadata: dict[str, Any]) -> dict[str, Any]:
+    """Charge a saved card again (subscription renewal)."""
+    if _paystack_mock_allowed():
+        return {"status": True, "data": {"status": "success", "reference": reference,
+                                         "amount": amount_kobo, "currency": "ZAR",
+                                         "metadata": metadata}}
+    return _paystack_call("POST", "/transaction/charge_authorization", json={
+        "email": email, "amount": amount_kobo, "authorization_code": authorization_code,
+        "reference": reference, "currency": "ZAR", "metadata": metadata,
+    })
+
+
+def paystack_create_subaccount(*, business_name: str, bank_code: str, account_number: str,
+                               platform_share_pct: float) -> dict[str, Any]:
+    """Creator payout account. ``percentage_charge`` is the share the main
+    (TRADΞOS) account keeps from each sale."""
+    if _paystack_mock_allowed():
+        return {"status": True, "data": {
+            "subaccount_code": f"ACCT_mock{account_number[-4:]}",
+            "settlement_bank": "Mock Bank", "account_number": account_number,
+        }}
+    return _paystack_call("POST", "/subaccount", json={
+        "business_name": business_name[:100], "settlement_bank": bank_code,
+        "account_number": account_number, "percentage_charge": platform_share_pct,
+        "currency": "ZAR",
+    })
+

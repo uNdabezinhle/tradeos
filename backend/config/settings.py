@@ -279,6 +279,11 @@ LEGAL_LIVE_APPROVED = os.environ.get("LEGAL_LIVE_APPROVED", "False").lower() in 
 BILLING_ENABLED = os.environ.get("BILLING_ENABLED", "False").lower() in ("1", "true")
 # Sandbox: call Paystack test API when secret starts with sk_test_ OR flag set.
 # Still not production live money without counsel + BILLING_ENABLED.
+# Exchange referral links shown in the app (https:// only; empty = hidden)
+BINANCE_REFERRAL_URL = os.environ.get("BINANCE_REFERRAL_URL", "")
+LUNO_REFERRAL_URL = os.environ.get("LUNO_REFERRAL_URL", "")
+ALPACA_REFERRAL_URL = os.environ.get("ALPACA_REFERRAL_URL", "")
+METAAPI_REFERRAL_URL = os.environ.get("METAAPI_REFERRAL_URL", "")
 PAYSTACK_SANDBOX = os.environ.get("PAYSTACK_SANDBOX", "False").lower() in ("1", "true")
 PAYSTACK_PUBLIC_KEY = os.environ.get("PAYSTACK_PUBLIC_KEY", "")
 PAYSTACK_SECRET_KEY = os.environ.get("PAYSTACK_SECRET_KEY", "")

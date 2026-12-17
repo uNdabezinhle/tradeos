@@ -15,6 +15,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.models import ControlAuditLog
+from billing.payments import metered
 from bots.models import Bot, EquitySnapshot, Trade
 from bots.serializers import BotSerializer, EquitySerializer, TradeSerializer
 from bots.strategies import list_strategies
@@ -722,6 +723,7 @@ def _fetch_listed(venue: str) -> set[str]:
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@metered("backtest")
 def backtest_start(request):
     """
     Run a strategy over historical/synthetic candles.
@@ -816,6 +818,7 @@ def backtest_status(request, task_id: str):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@metered("grid")
 def backtest_grid(request):
     """Parameter grid comparison with mandatory overfitting warning (E6-03)."""
     from decimal import Decimal, InvalidOperation
@@ -863,6 +866,7 @@ def backtest_grid(request):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@metered("walk_forward")
 def backtest_walk_forward(request):
     """
     Walk-forward validation: choose params in-sample, run them out-of-sample,
@@ -1142,6 +1146,7 @@ class CustomStrategyViewSet(viewsets.ModelViewSet):
 
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
+@metered("optimize")
 def backtest_optimize(request):
     """Search parameters and test the winner for overfitting (bots/optimizer.py)."""
     from decimal import Decimal, InvalidOperation

@@ -18,9 +18,24 @@ def user_tier(user):
     return get_tier(effective_tier_key(user))
 
 
-def assert_can_create_bot(user, *, execution_mode: str, venue: str) -> None:
+def _extra_slots(user) -> int:
+    from billing.payments import extra_bot_slots
+
+    return extra_bot_slots(user)
+
+
+def assert_can_create_bot(user, *, execution_mode: str, venue: str,
+                          interval: str | None = None) -> None:
     tier = user_tier(user)
     mode = (execution_mode or "shadow").lower()
+    extra = _extra_slots(user)
+    if interval:
+        from billing.payments import PaymentRequired, assert_interval_allowed
+
+        try:
+            assert_interval_allowed(user, interval)
+        except PaymentRequired as exc:
+            raise TierLimitError(str(exc), code=exc.code) from exc
 
     if mode == "live":
         if tier.live_bots == 0:
@@ -32,9 +47,10 @@ def assert_can_create_bot(user, *, execution_mode: str, venue: str) -> None:
             n = Bot.objects.filter(
                 owner=user, execution_mode=Bot.ExecutionMode.LIVE
             ).exclude(status=Bot.Status.STOPPED).count()
-            if n >= tier.live_bots:
+            if n >= tier.live_bots + extra:
                 raise TierLimitError(
-                    f"Live bot limit reached ({tier.live_bots}). Upgrade or stop a live bot.",
+                    f"Live bot limit reached ({tier.live_bots + extra}). Upgrade, add a bot "
+                    "slot, or stop a live bot.",
                     code="live_bot_limit",
                 )
     else:
@@ -45,9 +61,10 @@ def assert_can_create_bot(user, *, execution_mode: str, venue: str) -> None:
                 .exclude(execution_mode=Bot.ExecutionMode.LIVE)
                 .count()
             )
-            if n >= tier.shadow_bots:
+            if n >= tier.shadow_bots + extra:
                 raise TierLimitError(
-                    f"Shadow bot limit reached ({tier.shadow_bots}). Upgrade or stop a bot.",
+                    f"Shadow bot limit reached ({tier.shadow_bots + extra}). Upgrade, add a "
+                    "bot slot, or stop a bot.",
                     code="shadow_bot_limit",
                 )
 
@@ -73,7 +90,7 @@ def assert_can_start_bot(user, bot) -> None:
             execution_mode=Bot.ExecutionMode.LIVE,
             status=Bot.Status.RUNNING,
         ).count()
-        if tier.live_bots is not None and running_live >= tier.live_bots:
+        if tier.live_bots is not None and running_live >= tier.live_bots + _extra_slots(user):
             if bot.status != Bot.Status.RUNNING:
                 raise TierLimitError(
                     f"Live running bot limit ({tier.live_bots}) reached.",

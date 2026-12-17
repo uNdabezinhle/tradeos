@@ -11,6 +11,12 @@
 #   * The API is published on 127.0.0.1 only — reach it through an SSH tunnel
 #     or a reverse proxy, never directly on the public IP
 #   * Secrets come from the repo-root .env written by setup_ec2.sh (no defaults)
+#   * Every setting in that .env also reaches api/worker/beat (env_file), so
+#     optional keys (PAYSTACK_*, EMAIL_*, TELEGRAM_*, PUBLIC_BASE_URL, FCM_*,
+#     METAAPI_*, WALLET_*, *_REFERRAL_URL) work by adding them to .env.
+#     Values under `environment:` here and in the staging overlay still win, so
+#     the safety pins (LIVE_TRADING_ENABLED, LEGAL_LIVE_APPROVED, BILLING_ENABLED,
+#     BINANCE_TESTNET, DEBUG) can't be flipped from .env.
 #   * Every service restarts automatically
 #
 # Live trading stays OFF: the staging overlay pins LIVE_TRADING_ENABLED=False,
@@ -35,6 +41,8 @@ services:
     restart: unless-stopped
 
   api:
+    env_file:
+      - ./.env
     ports: !override
       - "127.0.0.1:8000:8000"
     environment:
@@ -50,6 +58,8 @@ services:
     restart: unless-stopped
 
   worker:
+    env_file:
+      - ./.env
     environment:
       DATABASE_URL: *db-url
       SECRET_KEY: ${STAGING_SECRET_KEY:?set STAGING_SECRET_KEY in .env}
@@ -59,6 +69,8 @@ services:
     restart: unless-stopped
 
   beat:
+    env_file:
+      - ./.env
     environment:
       DATABASE_URL: *db-url
       SECRET_KEY: ${STAGING_SECRET_KEY:?set STAGING_SECRET_KEY in .env}
