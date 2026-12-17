@@ -15,10 +15,21 @@ from rest_framework.views import APIView
 
 from accounts.models import ControlAuditLog
 from billing.enforcement import pause_excess_bots_for_tier
-from billing.models import BillingEvent, Subscription, get_or_create_subscription
+from billing.models import (
+    BillingEvent,
+    Subscription,
+    effective_tier_key,
+    get_or_create_subscription,
+)
 from billing.tiers import TIERS, get_tier, tier_to_dict
 
 logger = logging.getLogger("billing")
+
+
+def payments_mode() -> str:
+    from billing.payments import mode
+
+    return mode()
 
 
 class TierListView(APIView):
@@ -41,6 +52,14 @@ class SubscriptionView(APIView):
                 "provider": sub.provider,
                 "current_period_end": sub.current_period_end,
                 "cancel_at_period_end": sub.cancel_at_period_end,
+                "billing_interval": sub.billing_interval,
+                "effective_tier": effective_tier_key(request.user),
+                "auto_renew": bool(sub.paystack_authorization_code)
+                and not sub.cancel_at_period_end,
+                "card": ({"last4": sub.card_last4, "brand": sub.card_brand}
+                         if sub.card_last4 else None),
+                "last_renewal_error": sub.last_renewal_error,
+                "payments_mode": payments_mode(),
                 "limits": tier_to_dict(tier),
                 "live_trading_platform_enabled": getattr(
                     settings, "LIVE_TRADING_ENABLED", False
@@ -294,6 +313,14 @@ class PaystackWebhookView(APIView):
 
         meta_any = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
         if event == "charge.success" and (
+            str(meta_any.get("purpose", "")).startswith("purchase:")
+            or str(reference).startswith("pur_")
+        ):
+            from billing.payments import confirm_purchase
+
+            confirm_purchase(reference, data)
+            return Response({"ok": True})
+        if event == "charge.success" and (
             meta_any.get("purpose") == "wallet_deposit" or str(reference).startswith("dep_")
         ):
             from wallet.funding import confirm_deposit
@@ -308,9 +335,19 @@ class PaystackWebhookView(APIView):
 
         if event == "charge.success":
             from billing.services import activate_paid_subscription
+            from billing.tiers import get_tier
 
             meta = data.get("metadata") or {}
+            # Only activate when the amount matches the plan that was quoted
+            tier_key = meta.get("tier", "trader")
+            months = 10 if meta.get("interval") == "annual" else 1
+            expected = get_tier(tier_key).price_zar_monthly * months * 100
+            if (int(data.get("amount") or 0) < expected
+                    or str(data.get("currency", "ZAR")).upper() != "ZAR"):
+                return Response({"ok": True, "ignored": "amount_mismatch"})
             activate_paid_subscription(
+                authorization=data.get("authorization") if isinstance(
+                    data.get("authorization"), dict) else None,
                 user_id=meta.get("user_id"),
                 tier=meta.get("tier", "trader"),
                 provider=Subscription.Provider.PAYSTACK,
@@ -439,6 +476,16 @@ class PaystackVerifyView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        if not use_mock:
+            months = 10 if interval == "annual" else 1
+            expected = get_tier(tier).price_zar_monthly * months * 100
+            if (int(data.get("amount") or 0) < expected
+                    or str(data.get("currency") or "ZAR").upper() != "ZAR"):
+                return Response(
+                    {"detail": "The amount paid doesn't match this plan.",
+                     "code": "amount_mismatch"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         activate_paid_subscription(
             user_id=user_id,
             tier=tier,
@@ -447,6 +494,8 @@ class PaystackVerifyView(APIView):
             amount=data.get("amount"),
             currency=data.get("currency") or "ZAR",
             interval=interval,
+            authorization=data.get("authorization") if isinstance(
+                data.get("authorization"), dict) else None,
         )
         ControlAuditLog.objects.create(
             user=request.user,

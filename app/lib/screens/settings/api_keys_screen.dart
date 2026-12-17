@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../services/auth_state.dart';
 import '../../theme/tokens.dart';
@@ -270,10 +271,37 @@ class _KeyFormState extends State<_KeyForm> {
   String? error;
 
   bool get editing => widget.existing != null;
+  Map<String, Map<String, dynamic>> referrals = {};
+  String disclosure = '';
+
+  Future<void> _loadReferrals() async {
+    try {
+      final d = Map<String, dynamic>.from(
+          await context.read<AuthState>().api.get('/api/v1/billing/referrals/') as Map);
+      if (!mounted) return;
+      setState(() {
+        referrals = {
+          for (final r in (d['links'] as List? ?? []))
+            '${(r as Map)['venue']}': Map<String, dynamic>.from(r)
+        };
+        disclosure = '${d['disclosure'] ?? ''}';
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _openReferral(Map<String, dynamic> r) async {
+    final api = context.read<AuthState>().api;
+    try {
+      await api.post('/api/v1/billing/referrals/${r['venue']}/click/');
+    } catch (_) {}
+    final uri = Uri.tryParse('${r['url']}');
+    if (uri != null) await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadReferrals());
     final e = widget.existing;
     if (e != null) {
       venue = '${e['venue']}';
@@ -353,6 +381,22 @@ class _KeyFormState extends State<_KeyForm> {
             ],
             onChanged: editing ? null : (v) => setState(() => venue = v ?? 'binance'),
           ),
+          if (!editing && referrals[venue == 'binance_futures' ? 'binance' : venue] != null)
+            Builder(builder: (_) {
+              final r = referrals[venue == 'binance_futures' ? 'binance' : venue]!;
+              return Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  TextButton.icon(
+                    style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                    onPressed: () => _openReferral(r),
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: Text('No ${r['name']} account yet? Open one'),
+                  ),
+                  Text(disclosure, style: const TextStyle(color: TradeosColors.textMuted, fontSize: 11)),
+                ]),
+              );
+            }),
           if (mt && !editing)
             const Padding(
               padding: EdgeInsets.only(top: 8),

@@ -174,6 +174,38 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
   }
 
+  Widget _renewalCard() {
+    final end = DateTime.tryParse('${sub?['current_period_end'] ?? ''}')?.toLocal();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final date = end == null ? null : '${end.year}-${two(end.month)}-${two(end.day)}';
+    final card = sub?['card'] is Map ? Map<String, dynamic>.from(sub!['card'] as Map) : null;
+    final pastDue = sub?['status'] == 'past_due';
+    final String line;
+    if (date == null) {
+      line = 'No end date (set up manually).';
+    } else if (sub?['auto_renew'] == true && card != null) {
+      line = 'Renews on $date on ${card['brand'] ?? 'card'} ••${card['last4']}.';
+    } else if (sub?['cancel_at_period_end'] == true) {
+      line = 'Ends on $date. It won\'t renew.';
+    } else {
+      line = 'Paid until $date. Pay again before then to continue.';
+    }
+    return Card(
+      color: pastDue ? TradeosColors.loss.withOpacity(0.12) : null,
+      child: ListTile(
+        leading: Icon(pastDue ? Icons.error_outline : Icons.event_repeat,
+            color: pastDue ? TradeosColors.loss : null),
+        title: Text(line),
+        subtitle: pastDue
+            ? Text('Renewal failed: ${sub?['last_renewal_error'] ?? ''}. Pay again within 3 '
+                'days of the end date to keep your plan.',
+                style: const TextStyle(color: TradeosColors.loss, fontSize: 12))
+            : Text('${sub?['billing_interval'] == 'annual' ? 'Annual' : 'Monthly'} billing',
+                style: const TextStyle(color: TradeosColors.textMuted, fontSize: 12)),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (loading) {
@@ -200,6 +232,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               ),
             ),
           ),
+          if (current != 'shadow') _renewalCard(),
+          if (sub?['payments_mode'] == 'off')
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Payments aren\'t switched on yet on this server.',
+                  style: TextStyle(color: TradeosColors.textMuted, fontSize: 12)),
+            ),
           const SizedBox(height: 8),
           Text(
             sub?['disclaimer']?.toString() ??
@@ -245,7 +284,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             const SizedBox(height: 8),
             OutlinedButton(
               onPressed: busy ? null : _cancel,
-              child: const Text('Cancel plan (pauses excess bots)'),
+              child: Text(sub?['cancel_at_period_end'] == true
+                  ? 'Cancelled: ends at the period end'
+                  : 'Cancel plan (keeps it until the period ends)'),
             ),
           ],
           if (message != null) ...[

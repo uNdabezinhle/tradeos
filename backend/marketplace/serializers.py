@@ -18,12 +18,14 @@ class ListingSerializer(serializers.ModelSerializer):
     bot = serializers.SerializerMethodField()
     track_record = serializers.SerializerMethodField()
     copies = serializers.SerializerMethodField()
+    rating = serializers.SerializerMethodField()
+    my_access = serializers.SerializerMethodField()
 
     class Meta:
         model = Listing
         fields = ("id", "title", "description", "commission_pct", "reveal_params", "status",
                   "created_at", "updated_at", "creator", "is_mine", "bot", "track_record",
-                  "copies")
+                  "copies", "price_type", "price_zar", "rating", "my_access")
         read_only_fields = fields
 
     def _me(self):
@@ -67,6 +69,24 @@ class ListingSerializer(serializers.ModelSerializer):
 
     def get_copies(self, obj):
         return obj.copies.count()
+
+    def get_rating(self, obj):
+        from django.db.models import Avg, Count
+
+        agg = obj.reviews.aggregate(avg=Avg("rating"), n=Count("id"))
+        return {"average": round(float(agg["avg"]), 1) if agg["avg"] else None,
+                "count": agg["n"]}
+
+    def get_my_access(self, obj):
+        me = self._me()
+        if not me or obj.price_type not in ("one_off", "monthly"):
+            return None
+        from marketplace.models import ListingAccess
+
+        acc = ListingAccess.objects.filter(listing=obj, user=me).first()
+        if acc is None:
+            return {"active": me.pk == obj.owner_id, "expires_at": None}
+        return {"active": acc.active, "expires_at": acc.expires_at}
 
 
 class ChargeSerializer(serializers.ModelSerializer):

@@ -63,4 +63,9 @@ app.conf.beat_schedule = {
         "task": "bots.tasks.sync_markets_task",
         "schedule": 43200.0,
     },
+    "billing-renewals": {
+        # Renew paid plans with saved cards, lapse unpaid ones, end expired rents
+        "task": "billing.tasks.billing_daily",
+        "schedule": 3600.0,
+    },
 }

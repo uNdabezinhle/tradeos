@@ -24,9 +24,14 @@ def activate_paid_subscription(
     amount=None,
     currency: str = "ZAR",
     interval: str = "monthly",
+    authorization: dict | None = None,
 ) -> bool:
+    """Start or extend a paid plan. Idempotent per payment reference (Paystack
+    retries webhooks). A renewal extends from the current period end."""
     if not user_id:
         return False
+    if reference and Invoice.objects.filter(reference=reference).exists():
+        return True
     from django.contrib.auth import get_user_model
 
     User = get_user_model()
@@ -39,12 +44,24 @@ def activate_paid_subscription(
     days = 365 if interval == "annual" else 30
     sub = get_or_create_subscription(user)
     old = sub.tier
-    sub.tier = tier if tier in ("trader", "pro", "desk") else "trader"
+    new_tier = tier if tier in ("trader", "pro", "desk") else "trader"
+    now = timezone.now()
+    same_plan = (old == new_tier and sub.current_period_end
+                 and sub.current_period_end > now)
+    start = sub.current_period_end if same_plan else now
+    sub.tier = new_tier
     sub.status = Subscription.Status.ACTIVE
     sub.provider = provider
     sub.billing_interval = interval
-    sub.current_period_end = timezone.now() + timedelta(days=days)
+    sub.current_period_end = start + timedelta(days=days)
     sub.cancel_at_period_end = False
+    sub.renewal_attempts = 0
+    sub.last_renewal_error = ""
+    auth = authorization or {}
+    if auth.get("reusable") and auth.get("authorization_code"):
+        sub.paystack_authorization_code = str(auth["authorization_code"])[:64]
+        sub.card_last4 = str(auth.get("last4") or "")[:4]
+        sub.card_brand = str(auth.get("brand") or auth.get("card_type") or "")[:16]
     sub.save()
 
     # Invoice
@@ -66,7 +83,7 @@ def activate_paid_subscription(
             "provider": provider,
             "amount": dec,
             "currency": currency.upper(),
-            "period_start": timezone.now(),
+            "period_start": start,
             "period_end": sub.current_period_end,
         },
     )

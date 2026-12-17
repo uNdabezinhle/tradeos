@@ -8,6 +8,7 @@ import 'alerts_screen.dart';
 import 'risk_guard_screen.dart';
 import 'seats_screen.dart';
 import 'settings/api_keys_screen.dart';
+import 'settings/credits_screen.dart';
 import 'settings/live_trading_screen.dart';
 import 'settings/security_screen.dart';
 import 'settings/trading_preferences_screen.dart';
@@ -201,6 +202,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Subscription',
               subtitle: 'Your plan and limits',
               onTap: () => _open(const SubscriptionScreen()),
+            ),
+            _Row(
+              icon: Icons.bolt,
+              title: 'Credits & add-ons',
+              subtitle: 'Backtest credits, extra bot slots, fast bots',
+              onTap: () => _open(const CreditsScreen()),
             ),
             _Row(
               icon: Icons.groups_outlined,
