@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../services/auth_state.dart';
 import '../services/portfolio_state.dart';
+import '../services/preferences_state.dart';
+import '../theme/format.dart';
 import '../theme/tokens.dart';
 import '../widgets/error_banner.dart';
 import '../widgets/mode_badge.dart';
@@ -126,6 +128,7 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final prefs = context.watch<PreferencesState>();
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -137,10 +140,12 @@ class _SummaryCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: _metric('Available', portfolio.availableCash, 'USDT'),
+                  child: _metric('Available', fmtAmount(portfolio.availableCash), 'USDT',
+                      sub: prefs.zar(portfolio.availableCash)),
                 ),
                 Expanded(
-                  child: _metric('Deployed', portfolio.allocatedTotal, 'USDT'),
+                  child: _metric('Deployed', fmtAmount(portfolio.allocatedTotal), 'USDT',
+                      sub: prefs.zar(portfolio.allocatedTotal)),
                 ),
                 Expanded(
                   child: _metric('Bots', '${portfolio.bots.length}', ''),
@@ -158,7 +163,7 @@ class _SummaryCard extends StatelessWidget {
     );
   }
 
-  Widget _metric(String label, String value, String unit) {
+  Widget _metric(String label, String value, String unit, {String? sub}) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -168,6 +173,8 @@ class _SummaryCard extends StatelessWidget {
           unit.isEmpty ? value : '$value $unit',
           style: tabular(const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         ),
+        if (sub != null)
+          Text(sub, style: tabular(const TextStyle(color: TradeosColors.textMuted, fontSize: 11))),
       ],
     );
   }

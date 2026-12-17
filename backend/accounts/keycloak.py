@@ -197,4 +197,13 @@ class LegacyJWTAuthentication(JWTAuthentication):
     def authenticate(self, request):
         if not getattr(settings, "LEGACY_AUTH_ENABLED", True):
             return None
-        return super().authenticate(request)
+        result = super().authenticate(request)
+        if result is None:
+            return None
+        from accounts.sessions import SID_CLAIM, is_revoked, touch
+
+        sid = result[1].get(SID_CLAIM)
+        if is_revoked(sid):
+            raise exceptions.AuthenticationFailed("This device was signed out.", code="session_revoked")
+        touch(sid, request)
+        return result

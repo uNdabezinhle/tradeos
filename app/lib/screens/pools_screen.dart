@@ -120,7 +120,7 @@ class _PoolsTabState extends State<PoolsTab> {
               subtitle: Text(
                 '${p['kind'] == 'society' ? 'Society' : 'Public'} · ${p['members_count']} members · '
                 '${p['bot']['strategy_name']} · ${p['status']}'
-                '${p['me'] != null ? '\nYour share ${p['me']['share_pct']}% · value ${fmt2(p['me']['value'])}' : ''}',
+                '${p['me'] != null ? '\nYour share ${p['me']['share_pct']}% · value ${fmtAmount(p['me']['value'])}' : ''}',
                 style: const TextStyle(fontSize: 12),
               ),
               isThreeLine: p['me'] != null,
@@ -131,7 +131,7 @@ class _PoolsTabState extends State<PoolsTab> {
                         color: (double.tryParse('${p['return_since_start_pct']}') ?? 0) >= 0
                             ? TradeosColors.profit
                             : TradeosColors.loss))),
-                Text(fmt2(p['equity']), style: tabular(const TextStyle(fontSize: 11, color: TradeosColors.textMuted))),
+                Text(fmtAmount(p['equity']), style: tabular(const TextStyle(fontSize: 11, color: TradeosColors.textMuted))),
               ]),
             ),
           ),
@@ -291,7 +291,7 @@ class _PoolDetailScreenState extends State<PoolDetailScreen> {
           if ('${d['description']}'.isNotEmpty) ...[const SizedBox(height: 6), Text('${d['description']}')],
           const SizedBox(height: 12),
           Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(children: [
-            kv('Pool value', '${fmt2(d['equity'])} USDT'),
+            kv('Pool value', '${fmtAmount(d['equity'])} USDT'),
             kv('Value per unit', '${fmtPrice(d['live_nav_per_unit'])} (dealt at ${fmtPrice(d['nav_per_unit'])})'),
             kv('Since start', '${d['return_since_start_pct']}%'),
             kv('Members', '${d['members_count']} / ${d['max_members']}'),
@@ -329,9 +329,9 @@ class _PoolDetailScreenState extends State<PoolDetailScreen> {
               color: TradeosColors.surfaceAlt,
               child: Padding(padding: const EdgeInsets.all(14), child: Column(children: [
                 kv('Your units', '${me['units']} (${me['share_pct']}%)'),
-                kv('Your value', '${fmt2(me['value'])} USDT'),
+                kv('Your value', '${fmtAmount(me['value'])} USDT'),
                 kv('Contributed / withdrawn', '${me['contributed']} / ${me['withdrawn']}'),
-                kv('Your profit', '${fmt2(me['profit'])} USDT'),
+                kv('Your profit', '${fmtAmount(me['profit'])} USDT'),
                 for (final t in (me['pending'] as List).map((e) => Map<String, dynamic>.from(e as Map)))
                   Row(children: [
                     Expanded(

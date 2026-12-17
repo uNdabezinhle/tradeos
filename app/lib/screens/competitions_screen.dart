@@ -198,7 +198,7 @@ class _ContestDetailScreenState extends State<ContestDetailScreen> {
           const SizedBox(height: 8),
           Text(
             '$phase · ${_date(d['starts_at'])} → ${_date(d['ends_at'])}\n'
-            'Start balance ${fmt2(d['starting_balance'])} USDT · ranked by '
+            'Start balance ${fmtAmount(d['starting_balance'])} USDT · ranked by '
             '${d['metric'] == 'calmar' ? 'return ÷ drawdown' : 'return'} · '
             'min ${d['min_trades']} trades to rank',
             style: const TextStyle(fontSize: 12, color: TradeosColors.textMuted),

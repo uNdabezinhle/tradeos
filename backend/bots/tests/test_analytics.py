@@ -242,3 +242,33 @@ def test_duplicate_validates_params_and_tier_limit(client, history, owner):
     over = client.post(f"/api/v1/bots/{history.id}/duplicate/")
     assert over.status_code == 400
     assert "limit" in str(over.data).lower()
+
+
+@pytest.mark.django_db
+def test_duplicate_to_another_venue_keeps_config(client, history):
+    from billing.models import get_or_create_subscription
+
+    sub = get_or_create_subscription(history.owner)
+    sub.tier = "trader"  # free tier is paper-only
+    sub.save()
+    history.execution_mode = Bot.ExecutionMode.SHADOW
+    history.trailing_stop_pct = D("2")
+    history.news_pause_minutes = 30
+    history.news_pause_regions = ["US"]
+    history.save()
+    r = client.post(f"/api/v1/bots/{history.id}/duplicate/",
+                    {"venue": "binance", "name": "Alpha on Binance"}, format="json")
+    assert r.status_code == 201, r.data
+    copy = Bot.objects.get(id=r.data["id"])
+    assert copy.venue == "binance" and copy.symbol == history.symbol
+    assert copy.strategy_key == history.strategy_key
+    assert copy.strategy_params == history.strategy_params
+    assert copy.trailing_stop_pct == D("2") and copy.news_pause_minutes == 30
+    assert copy.execution_mode == Bot.ExecutionMode.SHADOW
+
+
+@pytest.mark.django_db
+def test_duplicate_to_venue_without_that_symbol_is_rejected(client, history):
+    r = client.post(f"/api/v1/bots/{history.id}/duplicate/",
+                    {"venue": "metatrader"}, format="json")
+    assert r.status_code == 400

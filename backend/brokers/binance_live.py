@@ -180,6 +180,19 @@ class BinanceLiveAdapter(BinancePublicAdapter):
             status=str(data.get("status", "")).lower(),
         )
 
+    async def account_permissions(self) -> dict[str, Any]:
+        """Read-only: what this key is allowed to do (Binance reports it on /account)."""
+        data = await self._signed_request("GET", "/api/v3/account")
+        assets = sum(
+            1 for b in data.get("balances", [])
+            if Decimal(str(b.get("free", "0"))) + Decimal(str(b.get("locked", "0"))) > 0
+        )
+        return {
+            "can_trade": bool(data.get("canTrade")),
+            "can_withdraw": bool(data.get("canWithdraw")),
+            "assets": assets,
+        }
+
     async def health_check(self) -> dict[str, Any]:
         """Validate credentials can read account (pre-flight for live)."""
         bals = await self.get_balances()

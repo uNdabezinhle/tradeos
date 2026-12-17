@@ -1,5 +1,6 @@
 from django.urls import path
 
+from accounts import settings_views as sv
 from accounts.views import (
     AccountDeleteView,
     AuthConfigView,
@@ -28,4 +29,17 @@ urlpatterns = [
     path("credentials/", CredentialListCreateView.as_view(), name="auth-credentials"),
     path("credentials/health/", CredentialHealthView.as_view(), name="auth-credentials-health"),
     path("live/enable/", EnableLiveTradingView.as_view(), name="auth-live-enable"),
+    path("live/status/", sv.LiveStatusView.as_view(), name="auth-live-status"),
+    path("credentials/<uuid:cred_id>/", sv.CredentialDetailView.as_view(),
+         name="auth-credential-detail"),
+    path("credentials/<uuid:cred_id>/test/", sv.CredentialTestView.as_view(),
+         name="auth-credential-test"),
+    path("preferences/", sv.PreferencesView.as_view(), name="auth-preferences"),
+    path("devices/", sv.DeviceSessionsView.as_view(), name="auth-devices"),
+    path("devices/sign-out-others/", sv.SignOutOtherDevicesView.as_view(),
+         name="auth-devices-sign-out-others"),
+    path("devices/<uuid:session_id>/", sv.DeviceSessionDetailView.as_view(),
+         name="auth-device-detail"),
+    path("logout/", sv.SignOutView.as_view(), name="auth-logout"),
+    path("login-history/", sv.LoginHistoryView.as_view(), name="auth-login-history"),
 ]

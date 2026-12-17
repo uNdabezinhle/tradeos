@@ -156,6 +156,10 @@ class FeedConsumer(AsyncJsonWebsocketConsumer):
             return None
         try:
             access = AccessToken(token)
+            from accounts.sessions import SID_CLAIM, is_revoked
+
+            if is_revoked(access.get(SID_CLAIM)):
+                return None
             return str(access["user_id"])
         except Exception:
             return None

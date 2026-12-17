@@ -112,7 +112,7 @@ class _GapBotScreenState extends State<GapBotScreen> {
 
   Widget _stats(Map<String, dynamic> r) => Text(
         '${r['cycles']} round trips · win rate ${r['win_rate_pct'] ?? '—'}% · '
-        'P&L R${fmt2(r['pnl_zar'])} (${r['return_pct']}%) · avg expected edge ${r['avg_expected_edge_pct'] ?? '—'}%',
+        'P&L R${fmtAmount(r['pnl_zar'])} (${r['return_pct']}%) · avg expected edge ${r['avg_expected_edge_pct'] ?? '—'}%',
         style: tabular(const TextStyle(fontSize: 13)),
       );
 
@@ -196,8 +196,8 @@ class _GapBotScreenState extends State<GapBotScreen> {
               subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 _stats(b),
                 Text(
-                  'Balance R${fmt2(b['balance_zar'])}'
-                  '${b['in_transit'] != null ? ' · R${fmt2((b['in_transit'] as Map)['size_zar'])} in transit' : ''}',
+                  'Balance R${fmtAmount(b['balance_zar'])}'
+                  '${b['in_transit'] != null ? ' · R${fmtAmount((b['in_transit'] as Map)['size_zar'])} in transit' : ''}',
                   style: const TextStyle(fontSize: 12),
                 ),
               ]),

@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/portfolio_state.dart';
+import '../services/preferences_state.dart';
+import '../theme/format.dart';
 import '../theme/tokens.dart';
 import '../widgets/funding_card.dart';
-import '../theme/format.dart';
 
 class WalletScreen extends StatefulWidget {
   const WalletScreen({super.key});
@@ -60,12 +61,17 @@ class _WalletScreenState extends State<WalletScreen> {
                     const Text('Available cash', style: TextStyle(color: TradeosColors.textMuted)),
                     const SizedBox(height: 6),
                     Text(
-                      '${fmt2(portfolio.availableCash)} USDT',
+                      '${fmtAmount(portfolio.availableCash)} USDT',
                       style: tabular(const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
                     ),
+                    if (context.watch<PreferencesState>().zar(portfolio.availableCash) != null)
+                      Text(
+                        context.watch<PreferencesState>().zar(portfolio.availableCash)!,
+                        style: tabular(const TextStyle(color: TradeosColors.textMuted)),
+                      ),
                     const SizedBox(height: 8),
                     Text(
-                      'Deployed ${fmt2(portfolio.allocatedTotal)} USDT',
+                      'Deployed ${fmtAmount(portfolio.allocatedTotal)} USDT',
                       style: tabular(const TextStyle(color: TradeosColors.textMuted)),
                     ),
                     const SizedBox(height: 12),
@@ -135,7 +141,7 @@ class _WalletScreenState extends State<WalletScreen> {
                 child: ListTile(
                   title: Text('Bot ${a['label']}'),
                   trailing: Text(
-                    '${fmt2(a['balance'])} ${a['asset']}',
+                    '${fmtAmount(a['balance'])} ${a['asset']}',
                     style: tabular(const TextStyle(fontWeight: FontWeight.w600)),
                   ),
                 ),

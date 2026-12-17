@@ -361,10 +361,16 @@ class PortfolioState extends ChangeNotifier {
   }
 
   /// Copies a bot's configuration into a new draft shadow bot.
-  Future<Map<String, dynamic>> duplicateBot(String botId, {String? name}) async {
+  /// Pass [venue] (and optionally [symbol]) to copy the bot to another exchange.
+  Future<Map<String, dynamic>> duplicateBot(String botId,
+      {String? name, String? venue, String? symbol}) async {
     final raw = await api.post(
       '/api/v1/bots/$botId/duplicate/',
-      body: {if (name != null && name.isNotEmpty) 'name': name},
+      body: {
+        if (name != null && name.isNotEmpty) 'name': name,
+        if (venue != null) 'venue': venue,
+        if (symbol != null && symbol.isNotEmpty) 'symbol': symbol,
+      },
     );
     await refresh();
     return Map<String, dynamic>.from(raw as Map);
