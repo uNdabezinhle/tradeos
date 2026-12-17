@@ -10,6 +10,7 @@ from bots.views import (
     backtest_status,
     backtest_walk_forward,
     markets_list,
+    markets_sync,
     presets_list,
     risk_guard,
     risk_guard_release,
@@ -26,6 +27,7 @@ router.register(r"custom-strategies", CustomStrategyViewSet, basename="custom-st
 urlpatterns = [
     path("strategies/", strategies_list, name="strategies-list"),
     path("markets/", markets_list, name="markets-list"),
+    path("markets/sync/", markets_sync, name="markets-sync"),
     path("presets/", presets_list, name="presets-list"),
     path("risk-guard/", risk_guard, name="risk-guard"),
     path("hooks/tradingview/<str:token>/", tradingview_hook, name="tradingview-hook"),

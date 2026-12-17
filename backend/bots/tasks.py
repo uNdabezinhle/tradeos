@@ -350,3 +350,17 @@ def execute_webhook_signal(self, signal_id: str) -> dict:
         return run_signal_sync(signal_id)
     finally:
         cache.delete(lock_key)
+
+
+@shared_task
+def sync_markets_task(venue: str | None = None):
+    """Refresh full market lists from the public venues (or one venue)."""
+    from brokers.market_sync import SyncError, sync_all_public, sync_public
+
+    if venue:
+        try:
+            return {venue: sync_public(venue)}
+        except SyncError as exc:
+            return {venue: str(exc)}
+    return sync_all_public()
+
